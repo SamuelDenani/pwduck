@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Encomendas</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      body { font: 1rem/1.5 system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; padding: 0 1rem; }
+      button, input { font: inherit; min-height: 2.75rem; padding: 0 0.75rem; }
+    </style>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Encomendas</h1>
+      <p role="status"><span id="status"></span> <span id="pending"></span></p>
+      <button id="update" type="button" hidden>Atualizar para a nova versão</button>
+      <form id="add">
+        <label for="unit">Unidade</label>
+        <input id="unit" name="unit" autocomplete="off" />
+        <button type="submit">Registrar</button>
+      </form>
+      <ul id="parcels" aria-label="Encomendas"></ul>
+      <ul id="rejected" aria-label="Recusadas"></ul>
+    </main>
+  </body>
+</html>
