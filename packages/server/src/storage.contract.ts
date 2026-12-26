@@ -40,6 +40,22 @@ export function storageContract(create: () => Storage) {
     expect(storage.processed("1")).toBeUndefined();
   });
 
+  test("keeps private values until they expire or are deleted", () => {
+    const storage = create();
+    storage.setPrivate("a", { n: 1 }, 100);
+    storage.setPrivate("b", true);
+    expect([storage.getPrivate("a", 99), storage.getPrivate("a", 100)]).toEqual([
+      { n: 1 },
+      undefined,
+    ]);
+    storage.purgePrivate(100);
+    expect(storage.getPrivate("a", 0)).toBeUndefined();
+    expect(storage.getPrivate("b", 100)).toBe(true);
+    storage.deletePrivate("b");
+    expect(storage.getPrivate("b", 0)).toBeUndefined();
+    expect(storage.list("")).toEqual([]);
+  });
+
   test("rolls a failed transaction back completely", () => {
     const storage = create();
     expect(storage.transaction(() => 1)).toBe(1);

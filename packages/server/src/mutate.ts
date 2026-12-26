@@ -18,6 +18,8 @@ export type MutatorContext = {
   delete(key: string): void;
   /** Rejects when the command expects a version other than `current`. */
   checkVersion(current: number): void;
+  /** Cuts a device off: its connections close and it cannot come back under this id. */
+  revoke(clientId: string): void;
 };
 
 /** Validates arguments, permission and business rules against the current state, then writes. */
@@ -36,7 +38,7 @@ export type ApplyOptions = {
 
 const MONTH = 30 * 24 * 60 * 60 * 1000;
 
-type Applied = { ack: Ack; changes?: Change[] };
+type Applied = { ack: Ack; changes?: Change[]; revoked?: Set<string> };
 
 /** Applies a command exactly once. `changes` is set only when this call changed the log. */
 export function applyCommand(
@@ -52,6 +54,7 @@ export function applyCommand(
 
     // Writes are buffered, so a rejected command cannot leave anything behind.
     const writes = new Map<string, Change>();
+    const revoked = new Set<string>();
     const context: MutatorContext = {
       clientId: session.clientId,
       user: session.user,
@@ -77,6 +80,9 @@ export function applyCommand(
       delete: (key) => {
         writes.set(key, { op: "del", key });
       },
+      revoke: (clientId) => {
+        revoked.add(clientId);
+      },
       checkVersion(current) {
         if (command.expectedVersion !== undefined && command.expectedVersion !== current) {
           throw new Rejection("version_conflict");
@@ -94,7 +100,8 @@ export function applyCommand(
       // Logged even when empty: the client waits for this seq to settle the action.
       storage.append({ seq, changes });
       storage.trim(seq - Math.max(1, keepChanges));
-      result = { ack: { type: "ack", id: command.id, status: "applied", seq }, changes };
+      for (const clientId of revoked) storage.setPrivate(revokedKey(clientId), true);
+      result = { ack: { type: "ack", id: command.id, status: "applied", seq }, changes, revoked };
     } else {
       result = { ack: { type: "ack", id: command.id, status: "rejected", reason } };
     }
@@ -103,6 +110,8 @@ export function applyCommand(
     return result;
   });
 }
+
+export const revokedKey = (clientId: string) => `revoked:${clientId}`;
 
 /** The rejection reason, or nothing when the mutator accepted. */
 function run(

@@ -110,7 +110,9 @@ export class SseTransport implements Transport {
     if (!this.#id || this.#abort.signal.aborted) return;
     this.#posts = this.#posts.then(async () => {
       try {
-        const response = await fetch(`${this.#url}?conn=${this.#id}`, {
+        const url = new URL(this.#url);
+        url.searchParams.set("conn", this.#id);
+        const response = await fetch(url, {
           method: "POST",
           body: data,
           signal: this.#abort.signal,
@@ -197,5 +199,21 @@ export function withFallback(
         active?.close();
       },
     };
+  };
+}
+
+/**
+ * A `ticket` source for `startSync`: asks `<url>/ticket` over authenticated HTTP. `url` is the
+ * http(s) address of the scope.
+ */
+export function httpTicket(url: string, headers: () => Record<string, string> = () => ({})) {
+  return async () => {
+    const response = await fetch(`${url}/ticket`, {
+      method: "POST",
+      credentials: "include",
+      headers: headers(),
+    });
+    if (!response.ok) throw new Error(`ticket refused with ${response.status}`);
+    return ((await response.json()) as { ticket: string }).ticket;
   };
 }

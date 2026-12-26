@@ -8,12 +8,12 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   type Connection,
+  type ConnectionState,
   createServer,
   type Mutator,
   memoryStorage,
   Rejection,
   type ServerOptions,
-  type Session,
 } from "./index.ts";
 
 const mutators: Record<string, Mutator> = {
@@ -54,7 +54,7 @@ function setup(options: Partial<ServerOptions> = {}) {
   const server = createServer({ storage, mutators, connections: () => open, ...options });
 
   function connect() {
-    let session: Session | undefined;
+    let session: ConnectionState | undefined;
     const inbox: ServerFrame[] = [];
     const connection = {
       inbox,
@@ -64,7 +64,7 @@ function setup(options: Partial<ServerOptions> = {}) {
         connection.closed = code;
       },
       load: () => session,
-      save: (next: Session) => {
+      save: (next: ConnectionState) => {
         session = next;
       },
     } satisfies Connection & Record<string, unknown>;

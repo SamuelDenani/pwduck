@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SseTransport, WebSocketTransport } from "@pwduck/client";
 import { createHomelabServer } from "@pwduck/homelab";
-import { appOptions, conformance } from "../src/index.ts";
+import { appOptions, auth, conformance } from "../src/index.ts";
 
 for (const [name, scheme, Transport] of [
   ["WebSocket", "ws", WebSocketTransport],
@@ -11,11 +11,13 @@ for (const [name, scheme, Transport] of [
 ] as const) {
   conformance(`homelab over ${name}`, async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "pwduck-conformance-"));
-    const create = () => createHomelabServer({ ...appOptions, dataDir });
+    const create = () => createHomelabServer({ ...appOptions, auth, dataDir, tickMs: 50 });
     let server = create();
     const port = await server.listen(0);
     return {
-      transport: (scope) => new Transport(`${scheme}://127.0.0.1:${port}/sync/${scope}`),
+      transport: (scope, query) =>
+        new Transport(`${scheme}://127.0.0.1:${port}/sync/${scope}?${query}`),
+      url: (scope) => `http://127.0.0.1:${port}/sync/${scope}`,
       async restart() {
         await server.close();
         server = create();

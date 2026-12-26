@@ -28,7 +28,8 @@ for (const [name, scheme, Transport] of [
     );
     const url = await runtime.ready;
     return {
-      transport: (scope) => new Transport(`${scheme}://${url.host}/sync/${scope}`),
+      transport: (scope, query) => new Transport(`${scheme}://${url.host}/sync/${scope}?${query}`),
+      url: (scope) => `http://${url.host}/sync/${scope}`,
       restart: (name) =>
         runtime.unsafeEvictDurableObject("", "Scope", { name, webSockets: "close" }),
       async stop() {

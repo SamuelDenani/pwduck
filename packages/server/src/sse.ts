@@ -1,4 +1,4 @@
-import type { Connection, Session } from "./server.ts";
+import type { Connection, ConnectionState } from "./server.ts";
 
 export type SseOptions = {
   receive: (connection: Connection, data: string) => void;
@@ -19,9 +19,9 @@ export function createSseHub(options: SseOptions) {
   const streams = new Map<string, Stream>();
   const encoder = new TextEncoder();
 
-  function open(): Response {
+  function open(initial?: ConnectionState): Response {
     const id = crypto.randomUUID();
-    let session: Session | undefined;
+    let state = initial;
     let controller: ReadableStreamDefaultController<Uint8Array>;
     let keepalive: ReturnType<typeof setInterval>;
     let idle: ReturnType<typeof setTimeout>;
@@ -50,9 +50,9 @@ export function createSseHub(options: SseOptions) {
         write(`event: close\ndata: ${code}\n\n`);
         end();
       },
-      load: () => session,
+      load: () => state,
       save: (next) => {
-        session = next;
+        state = next;
       },
     };
 
