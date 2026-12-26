@@ -18,11 +18,14 @@ import {
 } from "@pwduck/server";
 import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
+import { serveFile } from "./static.ts";
 
 export type HomelabOptions = AppOptions & {
   auth: Auth;
   /** One SQLite file per scope is created here. */
   dataDir: string;
+  /** The built app, served on every path outside `/sync/`. */
+  staticDir?: string;
   /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
   idleMs?: number;
   /** How often session expiry is checked. */
@@ -47,6 +50,7 @@ const toRequest = (incoming: IncomingMessage) => {
 export function createHomelabServer(options: HomelabOptions) {
   const {
     dataDir,
+    staticDir,
     auth,
     idleMs = 60_000,
     tickMs = 1000,
@@ -85,7 +89,10 @@ export function createHomelabServer(options: HomelabOptions) {
 
   function handle(request: Request) {
     const path = parseSyncPath(new URL(request.url).pathname);
-    if (!path) return { response: new Response(null, { status: 404 }) };
+    if (!path) {
+      if (staticDir === undefined) return { response: new Response(null, { status: 404 }) };
+      return serveFile(staticDir, request).then((response) => ({ response }));
+    }
     const { server, sse } = scopeOf(path.scope);
     return handleSync(request, auth, server, sse);
   }
@@ -144,7 +151,8 @@ export function createHomelabServer(options: HomelabOptions) {
   http.on("upgrade", async (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
     const refuse = (status: number) => socket.end(`HTTP/1.1 ${status} Refused\r\n\r\n`);
     // An upgrade socket has no error listener of its own while authentication runs.
-    socket.on("error", onError);
+    // Resets are normal for a client that goes away, not something to report.
+    socket.on("error", () => socket.destroy());
     try {
       const request = toRequest(incoming);
       const handled = await handle(request);
