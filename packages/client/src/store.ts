@@ -47,6 +47,12 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
   globalThis.navigator?.storage?.persist?.().catch(() => {});
 
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  // Tabs share the database, so each one hears about the others' writes.
+  const channel = new BroadcastChannel(`pwduck-store:${name}`);
+  channel.onmessage = notify;
 
   async function run<T>(mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T>) {
     const tx = db.transaction(STORES, mode);
@@ -67,7 +73,10 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
       throw error;
     }
     await done;
-    if (mode === "readwrite") for (const listener of listeners) listener();
+    if (mode === "readwrite") {
+      channel.postMessage(null);
+      notify();
+    }
     return result;
   }
 
@@ -88,6 +97,7 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
   });
 
   return {
+    name,
     clientId,
 
     enqueue: (actionName: string, args: Json, expectedVersion?: number) =>
@@ -174,7 +184,7 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
         return (await request(tx.objectStore("entries").getAll(range))) as Entry[];
       }),
 
-    /** Called after every committed change. */
+    /** Called after every committed change, made here or in another tab. */
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -182,7 +192,10 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
       };
     },
 
-    close: () => db.close(),
+    close() {
+      channel.close();
+      db.close();
+    },
   };
 }
 
