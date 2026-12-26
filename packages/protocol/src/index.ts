@@ -125,3 +125,12 @@ function decode(frames: Record<string, Check>, text: string): unknown {
 export const encode = (frame: ClientFrame | ServerFrame): string => JSON.stringify(frame);
 export const decodeClientFrame = (text: string) => decode(clientFrames, text) as ClientFrame;
 export const decodeServerFrame = (text: string) => decode(serverFrames, text) as ServerFrame;
+
+/** WebSocket close codes with a meaning for the client. */
+export const CLOSE = {
+  invalidFrame: 4000,
+  unsupportedVersion: 4001,
+  unauthorized: 4002,
+  sessionExpired: 4003,
+  revoked: 4004,
+} as const;
