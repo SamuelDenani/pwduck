@@ -35,6 +35,12 @@ importers:
 
   packages/protocol: {}
 
+  packages/server:
+    dependencies:
+      '@pwduck/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
 packages:
 
   '@babel/helper-string-parser@7.29.20':
