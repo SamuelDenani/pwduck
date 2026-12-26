@@ -5,9 +5,9 @@ import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { CLOSE } from "@pwduck/protocol";
 import {
+  type AppOptions,
   type Connection,
   createServer,
-  type Mutator,
   type Session,
   scopeFromPath,
   sqlStorage,
@@ -15,20 +15,17 @@ import {
 import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
 
-export type HomelabOptions = {
-  mutators: Record<string, Mutator>;
+export type HomelabOptions = AppOptions & {
   /** One SQLite file per scope is created here. */
   dataDir: string;
-  appVersion?: string;
   /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
   idleMs?: number;
-  onError?: (error: unknown) => void;
 };
 
 const MAX_FRAME_BYTES = 1024 * 1024;
 
 export function createHomelabServer(options: HomelabOptions) {
-  const { dataDir, idleMs = 60_000, onError = console.error } = options;
+  const { dataDir, idleMs = 60_000, onError = console.error, ...app } = options;
   mkdirSync(dataDir, { recursive: true });
 
   const scopes = new Map<string, ReturnType<typeof openScope>>();
@@ -39,10 +36,9 @@ export function createHomelabServer(options: HomelabOptions) {
     const db = openDatabase(join(dataDir, `${name}.sqlite`));
     const connections = new Set<Connection>();
     const server = createServer({
+      ...app,
       storage: sqlStorage(db),
-      mutators: options.mutators,
       connections: () => connections,
-      ...(options.appVersion === undefined ? {} : { appVersion: options.appVersion }),
       onError,
     });
     return { db, server, connections };

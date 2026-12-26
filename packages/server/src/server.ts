@@ -19,11 +19,16 @@ export interface Connection {
   save(session: Session): void;
 }
 
-export type ServerOptions = ApplyOptions & {
-  /** Every open connection of this scope. */
-  connections: () => Iterable<Connection>;
+/** What the app configures, on any adapter. */
+export type AppOptions = Omit<ApplyOptions, "storage"> & {
   /** Version of the app currently deployed. */
   appVersion?: string;
+};
+
+export type ServerOptions = AppOptions & {
+  storage: ApplyOptions["storage"];
+  /** Every open connection of this scope. */
+  connections: () => Iterable<Connection>;
 };
 
 type Hello = Extract<ClientFrame, { type: "hello" }>;

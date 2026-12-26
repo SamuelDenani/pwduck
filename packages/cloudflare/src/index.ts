@@ -7,9 +7,9 @@ import type {
 } from "@cloudflare/workers-types";
 import { CLOSE, encode } from "@pwduck/protocol";
 import {
+  type AppOptions,
   type Connection,
   createServer,
-  type Mutator,
   type Session,
   scopeFromPath,
   sqlStorage,
@@ -18,12 +18,6 @@ import {
 // Globals of the Workers runtime, typed without pulling its whole global scope into the repo.
 declare const WebSocketPair: typeof SocketPair;
 declare const WebSocketRequestResponsePair: typeof SocketAutoResponse;
-
-export type ScopeOptions = {
-  mutators: Record<string, Mutator>;
-  appVersion?: string;
-  onError?: (error: unknown) => void;
-};
 
 const MAX_FRAME_BYTES = 1024 * 1024;
 
@@ -41,7 +35,7 @@ const connectionOf = (socket: ServerSocket): Connection => ({
 });
 
 /** Builds the Durable Object class that serves one scope. Export it from the Worker. */
-export function pwduckScope(options: ScopeOptions) {
+export function pwduckScope(options: AppOptions) {
   const { onError = console.error } = options;
 
   return class PwduckScope {
@@ -55,13 +49,12 @@ export function pwduckScope(options: ScopeOptions) {
         new WebSocketRequestResponsePair(encode({ type: "ping" }), encode({ type: "pong" })),
       );
       this.#server = createServer({
+        ...options,
         storage: sqlStorage({
           all: (sql, ...params) => ctx.storage.sql.exec(sql, ...params).toArray(),
           transaction: (work) => ctx.storage.transactionSync(work),
         }),
-        mutators: options.mutators,
         connections: () => ctx.getWebSockets().map(connectionOf),
-        ...(options.appVersion === undefined ? {} : { appVersion: options.appVersion }),
         onError,
       });
     }
