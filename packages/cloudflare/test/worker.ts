@@ -1,0 +1,20 @@
+import type { DurableObjectNamespace } from "@cloudflare/workers-types";
+import { type Mutator, Rejection } from "@pwduck/server";
+import { pwduckScope, routeSync } from "../src/index.ts";
+
+const mutators: Record<string, Mutator> = {
+  add(context, args) {
+    context.put(`item/${args as string}`, true);
+  },
+  half(context) {
+    context.put("half", true);
+    throw new Rejection("no");
+  },
+};
+
+export const Scope = pwduckScope({ mutators });
+
+export default {
+  fetch: (request: Request, env: { SCOPE: DurableObjectNamespace }) =>
+    routeSync(request, env.SCOPE) ?? new Response(null, { status: 404 }),
+};

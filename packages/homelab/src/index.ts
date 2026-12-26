@@ -9,6 +9,7 @@ import {
   createServer,
   type Mutator,
   type Session,
+  scopeFromPath,
   sqlStorage,
 } from "@pwduck/server";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -24,8 +25,6 @@ export type HomelabOptions = {
   onError?: (error: unknown) => void;
 };
 
-/** The scope is the last segment of `/sync/<scope>`. It becomes a file name, hence the rule. */
-const SCOPE_PATH = /^\/sync\/([A-Za-z0-9_-]{1,64})$/;
 const MAX_FRAME_BYTES = 1024 * 1024;
 
 export function createHomelabServer(options: HomelabOptions) {
@@ -88,7 +87,7 @@ export function createHomelabServer(options: HomelabOptions) {
   }
 
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const scope = SCOPE_PATH.exec(new URL(request.url ?? "/", "http://host").pathname)?.[1];
+    const scope = scopeFromPath(new URL(request.url ?? "/", "http://host").pathname);
     if (!scope) return socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
     sockets.handleUpgrade(request, socket, head, (ws) => accept(ws, scope));
   });
