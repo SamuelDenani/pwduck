@@ -1,0 +1,10 @@
+{
+  "name": "@pwduck/sw",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/register.ts",
+    "./build": "./src/build.ts"
+  }
+}

@@ -110,6 +110,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  packages/sw: {}
+
 packages:
 
   '@babel/helper-string-parser@7.29.20':
