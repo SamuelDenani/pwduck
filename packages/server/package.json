@@ -3,7 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./storage.contract": "./src/storage.contract.ts"
+  },
   "dependencies": {
     "@pwduck/protocol": "workspace:*"
   }
