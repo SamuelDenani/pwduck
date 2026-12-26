@@ -1,3 +1,4 @@
+export * from "./shared.ts";
 export * from "./store.ts";
 export * from "./sync.ts";
 export * from "./transport.ts";
