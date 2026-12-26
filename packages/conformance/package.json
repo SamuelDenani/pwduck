@@ -1,0 +1,19 @@
+{
+  "name": "@pwduck/conformance",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@pwduck/client": "workspace:*",
+    "@pwduck/protocol": "workspace:*",
+    "@pwduck/server": "workspace:*"
+  },
+  "devDependencies": {
+    "@pwduck/cloudflare": "workspace:*",
+    "@pwduck/homelab": "workspace:*",
+    "miniflare": "^5.20261217.1",
+    "rolldown": "^1.6.0",
+    "@cloudflare/workers-types": "^5.20261223.1"
+  }
+}

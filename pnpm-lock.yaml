@@ -58,6 +58,34 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
 
+  packages/conformance:
+    dependencies:
+      '@pwduck/client':
+        specifier: workspace:*
+        version: link:../client
+      '@pwduck/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@pwduck/server':
+        specifier: workspace:*
+        version: link:../server
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261223.1
+        version: 5.20261223.1
+      '@pwduck/cloudflare':
+        specifier: workspace:*
+        version: link:../cloudflare
+      '@pwduck/homelab':
+        specifier: workspace:*
+        version: link:../homelab
+      miniflare:
+        specifier: ^5.20261217.1
+        version: 5.20261217.1(@types/node@24.19.5)
+      rolldown:
+        specifier: ^1.6.0
+        version: 1.6.0
+
   packages/homelab:
     dependencies:
       '@pwduck/protocol':
