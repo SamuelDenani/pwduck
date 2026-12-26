@@ -1,13 +1,18 @@
 import { mkdirSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage } from "node:http";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import type { Duplex } from "node:stream";
+import { type Duplex, Readable } from "node:stream";
 import { CLOSE } from "@pwduck/protocol";
 import {
   type AppOptions,
   type Connection,
   createServer,
+  createSseHub,
   type Session,
   scopeFromPath,
   sqlStorage,
@@ -30,7 +35,13 @@ export function createHomelabServer(options: HomelabOptions) {
 
   const scopes = new Map<string, ReturnType<typeof openScope>>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
-  const http = createHttpServer((_request, response) => response.writeHead(404).end());
+  const http = createHttpServer((request, response) => {
+    handle(request, response).catch((error) => {
+      onError(error);
+      if (!response.headersSent) response.writeHead(500);
+      response.end();
+    });
+  });
 
   function openScope(name: string) {
     const db = openDatabase(join(dataDir, `${name}.sqlite`));
@@ -38,19 +49,52 @@ export function createHomelabServer(options: HomelabOptions) {
     const server = createServer({
       ...app,
       storage: sqlStorage(db),
-      connections: () => connections,
+      connections: () => [...connections, ...sse.connections()],
       onError,
     });
-    return { db, server, connections };
+    const sse = createSseHub({ receive: server.receive, idleMs });
+    return { db, server, connections, sse };
+  }
+
+  function scopeOf(name: string) {
+    let scope = scopes.get(name);
+    if (!scope) {
+      scope = openScope(name);
+      scopes.set(name, scope);
+    }
+    return scope;
+  }
+
+  /** The SSE fallback: GET opens the stream, POST sends a frame on it. */
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const url = new URL(request.url ?? "/", "http://host");
+    const name = scopeFromPath(url.pathname);
+    if (!name) return void response.writeHead(404).end();
+
+    if (request.method === "GET" && request.headers.accept === "text/event-stream") {
+      const stream = scopeOf(name).sse.open();
+      response.writeHead(200, Object.fromEntries(stream.headers));
+      const body = Readable.fromWeb(stream.body as never);
+      response.on("close", () => body.destroy());
+      body.pipe(response);
+      return;
+    }
+    if (request.method !== "POST") return void response.writeHead(426).end();
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of request) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_FRAME_BYTES) return void response.writeHead(413).end();
+      chunks.push(chunk as Buffer);
+    }
+    const connectionId = url.searchParams.get("conn") ?? "";
+    const status = scopeOf(name).sse.post(connectionId, Buffer.concat(chunks).toString());
+    response.writeHead(status).end();
   }
 
   function accept(socket: WebSocket, scopeName: string) {
-    let scope = scopes.get(scopeName);
-    if (!scope) {
-      scope = openScope(scopeName);
-      scopes.set(scopeName, scope);
-    }
-    const { server, connections } = scope;
+    const { server, connections } = scopeOf(scopeName);
 
     let session: Session | undefined;
     const connection: Connection = {
@@ -97,7 +141,10 @@ export function createHomelabServer(options: HomelabOptions) {
       }),
     async close() {
       for (const socket of sockets.clients) socket.terminate();
-      await new Promise((resolve) => http.close(resolve));
+      for (const { sse } of scopes.values()) sse.close();
+      const closed = new Promise((resolve) => http.close(resolve));
+      http.closeAllConnections();
+      await closed;
       for (const { db } of scopes.values()) db.close();
       scopes.clear();
     },

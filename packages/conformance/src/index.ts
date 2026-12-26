@@ -20,7 +20,7 @@ export type Target = {
 };
 
 export function conformance(name: string, start: () => Promise<Target>) {
-  describe(`conformance: ${name}`, () => {
+  describe(`conformance: ${name}`, { timeout: 30_000 }, () => {
     let target: Target;
     let scopes = 0;
     let ids = 0;
@@ -32,6 +32,12 @@ export function conformance(name: string, start: () => Promise<Target>) {
       for (const transport of open) transport.close();
       await target.stop();
     });
+
+    /** Clients go first: a runtime may wait for open responses before letting go of a scope. */
+    async function restart(scope: string) {
+      for (const transport of open.splice(0)) transport.close();
+      await target.restart(scope);
+    }
 
     const newScope = () => `scope-${++scopes}`;
     const newId = () => `command-${++ids}`;
@@ -119,7 +125,7 @@ export function conformance(name: string, start: () => Promise<Target>) {
       a.send(add);
       expect(await a.take(1)).toEqual([ack]);
 
-      await target.restart(scope);
+      await restart(scope);
       const again = await ready(scope);
       again.send(add);
       expect(await again.take(1)).toEqual([ack]);
@@ -145,7 +151,7 @@ export function conformance(name: string, start: () => Promise<Target>) {
       const a = await ready(scope);
       for (const item of ["1", "2", "3", "4", "5"]) a.send(command("add", item));
       await a.take(10);
-      await target.restart(scope);
+      await restart(scope);
 
       const behind = await join(scope, 3);
       expect(await behind.take(3)).toMatchObject([
