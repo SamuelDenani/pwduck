@@ -1,47 +1,62 @@
 import { mkdirSync } from "node:fs";
-import {
-  createServer as createHttpServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from "node:http";
+import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { CLOSE } from "@pwduck/protocol";
 import {
   type AppOptions,
+  type Auth,
   type Connection,
+  type ConnectionState,
   createServer,
   createSseHub,
-  type Session,
-  scopeFromPath,
+  handleSync,
+  MAX_FRAME_BYTES,
+  parseSyncPath,
   sqlStorage,
 } from "@pwduck/server";
 import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
 
 export type HomelabOptions = AppOptions & {
+  auth: Auth;
   /** One SQLite file per scope is created here. */
   dataDir: string;
   /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
   idleMs?: number;
+  /** How often session expiry is checked. */
+  tickMs?: number;
 };
 
-const MAX_FRAME_BYTES = 1024 * 1024;
+const toRequest = (incoming: IncomingMessage) => {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(incoming.headers)) {
+    for (const item of [value ?? []].flat()) headers.append(key, item);
+  }
+  const method = incoming.method ?? "GET";
+  return new Request(new URL(incoming.url ?? "/", "http://host"), {
+    method,
+    headers,
+    ...(method === "POST"
+      ? { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" }
+      : {}),
+  });
+};
 
 export function createHomelabServer(options: HomelabOptions) {
-  const { dataDir, idleMs = 60_000, onError = console.error, ...app } = options;
+  const {
+    dataDir,
+    auth,
+    idleMs = 60_000,
+    tickMs = 1000,
+    onError = console.error,
+    ...app
+  } = options;
   mkdirSync(dataDir, { recursive: true });
 
   const scopes = new Map<string, ReturnType<typeof openScope>>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
-  const http = createHttpServer((request, response) => {
-    handle(request, response).catch((error) => {
-      onError(error);
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-  });
 
   function openScope(name: string) {
     const db = openDatabase(join(dataDir, `${name}.sqlite`));
@@ -50,12 +65,15 @@ export function createHomelabServer(options: HomelabOptions) {
       ...app,
       storage: sqlStorage(db),
       connections: () => [...connections, ...sse.connections()],
+      requireIdentity: auth !== "none",
       onError,
     });
     const sse = createSseHub({ receive: server.receive, idleMs });
     return { db, server, connections, sse };
   }
 
+  // shortcut: naming a scope creates its file, even before authentication. Add an allow list
+  // of scopes before exposing this to the internet.
   function scopeOf(name: string) {
     let scope = scopes.get(name);
     if (!scope) {
@@ -65,44 +83,23 @@ export function createHomelabServer(options: HomelabOptions) {
     return scope;
   }
 
-  /** The SSE fallback: GET opens the stream, POST sends a frame on it. */
-  async function handle(request: IncomingMessage, response: ServerResponse) {
-    const url = new URL(request.url ?? "/", "http://host");
-    const name = scopeFromPath(url.pathname);
-    if (!name) return void response.writeHead(404).end();
-
-    if (request.method === "GET" && request.headers.accept === "text/event-stream") {
-      const stream = scopeOf(name).sse.open();
-      response.writeHead(200, Object.fromEntries(stream.headers));
-      const body = Readable.fromWeb(stream.body as never);
-      response.on("close", () => body.destroy());
-      body.pipe(response);
-      return;
-    }
-    if (request.method !== "POST") return void response.writeHead(426).end();
-
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of request) {
-      size += (chunk as Buffer).length;
-      if (size > MAX_FRAME_BYTES) return void response.writeHead(413).end();
-      chunks.push(chunk as Buffer);
-    }
-    const connectionId = url.searchParams.get("conn") ?? "";
-    const status = scopeOf(name).sse.post(connectionId, Buffer.concat(chunks).toString());
-    response.writeHead(status).end();
+  function handle(request: Request) {
+    const path = parseSyncPath(new URL(request.url).pathname);
+    if (!path) return { response: new Response(null, { status: 404 }) };
+    const { server, sse } = scopeOf(path.scope);
+    return handleSync(request, auth, server, sse);
   }
 
-  function accept(socket: WebSocket, scopeName: string) {
+  function accept(socket: WebSocket, scopeName: string, initial: ConnectionState) {
     const { server, connections } = scopeOf(scopeName);
 
-    let session: Session | undefined;
+    let state = initial;
     const connection: Connection = {
       send: (data) => socket.send(data),
       close: (code) => socket.close(code),
-      load: () => session,
+      load: () => state,
       save: (next) => {
-        session = next;
+        state = next;
       },
     };
     connections.add(connection);
@@ -126,11 +123,44 @@ export function createHomelabServer(options: HomelabOptions) {
     });
   }
 
-  http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const scope = scopeFromPath(new URL(request.url ?? "/", "http://host").pathname);
-    if (!scope) return socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
-    sockets.handleUpgrade(request, socket, head, (ws) => accept(ws, scope));
+  const http = createHttpServer(async (incoming, outgoing) => {
+    try {
+      const handled = await handle(toRequest(incoming));
+      // Only an upgrade can be a WebSocket, and those do not arrive here.
+      const response =
+        "response" in handled ? handled.response : new Response(null, { status: 426 });
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+      if (!response.body) return void outgoing.end();
+      const body = Readable.fromWeb(response.body as never);
+      outgoing.on("close", () => body.destroy());
+      body.pipe(outgoing);
+    } catch (error) {
+      onError(error);
+      if (!outgoing.headersSent) outgoing.writeHead(500);
+      outgoing.end();
+    }
   });
+
+  http.on("upgrade", async (incoming: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const refuse = (status: number) => socket.end(`HTTP/1.1 ${status} Refused\r\n\r\n`);
+    // An upgrade socket has no error listener of its own while authentication runs.
+    socket.on("error", onError);
+    try {
+      const request = toRequest(incoming);
+      const handled = await handle(request);
+      if (!("websocket" in handled)) return refuse(handled.response.status);
+      const scope = parseSyncPath(new URL(request.url).pathname)?.scope as string;
+      sockets.handleUpgrade(incoming, socket, head, (ws) => accept(ws, scope, handled.websocket));
+    } catch (error) {
+      onError(error);
+      refuse(500);
+    }
+  });
+
+  const timer = setInterval(() => {
+    for (const { server } of scopes.values()) server.tick();
+  }, tickMs);
+  timer.unref();
 
   return {
     /** Resolves with the port in use. */
@@ -140,6 +170,7 @@ export function createHomelabServer(options: HomelabOptions) {
         http.listen(port, host, () => resolve((http.address() as AddressInfo).port));
       }),
     async close() {
+      clearInterval(timer);
       for (const socket of sockets.clients) socket.terminate();
       for (const { sse } of scopes.values()) sse.close();
       const closed = new Promise((resolve) => http.close(resolve));

@@ -14,6 +14,7 @@ const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY, changes TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS processed_commands (command_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, result TEXT NOT NULL, processed_at INTEGER NOT NULL)",
   "CREATE INDEX IF NOT EXISTS processed_commands_at ON processed_commands (processed_at)",
+  "CREATE TABLE IF NOT EXISTS private (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)",
 ];
 
 export function sqlStorage(db: SqlDatabase): Storage {
@@ -74,6 +75,24 @@ export function sqlStorage(db: SqlDatabase): Storage {
     },
     forget(before) {
       db.all("DELETE FROM processed_commands WHERE processed_at < ?", before);
+    },
+    setPrivate(key, value, expiresAt = Number.MAX_SAFE_INTEGER) {
+      db.all(
+        "INSERT OR REPLACE INTO private VALUES (?, ?, ?)",
+        key,
+        JSON.stringify(value),
+        expiresAt,
+      );
+    },
+    getPrivate(key, now) {
+      const [row] = db.all("SELECT value FROM private WHERE key = ? AND expires_at > ?", key, now);
+      return row && parse<Json>(row.value);
+    },
+    deletePrivate(key) {
+      db.all("DELETE FROM private WHERE key = ?", key);
+    },
+    purgePrivate(now) {
+      db.all("DELETE FROM private WHERE expires_at <= ?", now);
     },
   };
 }

@@ -26,6 +26,12 @@ export interface Storage {
   remember(ack: Ack, clientId: string, at: number): void;
   /** Drops remembered commands older than `before`. */
   forget(before: number): void;
+  /** Server only values (tickets, revocations). They never reach a client. */
+  setPrivate(key: string, value: Json, expiresAt?: number): void;
+  /** Undefined once expired. */
+  getPrivate(key: string, now: number): Json | undefined;
+  deletePrivate(key: string): void;
+  purgePrivate(now: number): void;
 }
 
 export function memoryStorage(): Storage {
@@ -33,16 +39,22 @@ export function memoryStorage(): Storage {
   let entries = new Map<string, string>();
   let log: string[] = [];
   let inbox = new Map<string, { ack: Ack; at: number }>();
+  let secrets = new Map<string, { value: Json; expiresAt: number }>();
   const parse = <T>(text: string) => JSON.parse(text) as T;
   const readLog = () => log.map((text) => parse<LogEntry>(text));
 
   return {
     transaction(work) {
-      const before = { entries: new Map(entries), log: [...log], inbox: new Map(inbox) };
+      const before = {
+        entries: new Map(entries),
+        log: [...log],
+        inbox: new Map(inbox),
+        secrets: new Map(secrets),
+      };
       try {
         return work();
       } catch (error) {
-        ({ entries, log, inbox } = before);
+        ({ entries, log, inbox, secrets } = before);
         throw error;
       }
     },
@@ -73,6 +85,19 @@ export function memoryStorage(): Storage {
     },
     forget(before) {
       for (const [id, { at }] of inbox) if (at < before) inbox.delete(id);
+    },
+    setPrivate(key, value, expiresAt = Number.MAX_SAFE_INTEGER) {
+      secrets.set(key, { value, expiresAt });
+    },
+    getPrivate(key, now) {
+      const found = secrets.get(key);
+      return found && found.expiresAt > now ? found.value : undefined;
+    },
+    deletePrivate(key) {
+      secrets.delete(key);
+    },
+    purgePrivate(now) {
+      for (const [key, { expiresAt }] of secrets) if (expiresAt <= now) secrets.delete(key);
     },
   };
 }

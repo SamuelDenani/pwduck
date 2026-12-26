@@ -11,9 +11,12 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 export * from "./app.ts";
 
-/** A running adapter, configured with `appOptions`. */
+/** A running adapter, configured with `appOptions` and `auth`. */
 export type Target = {
-  transport(scope: string): Transport;
+  /** `query` carries the test credential. */
+  transport(scope: string, query: string): Transport;
+  /** The http address of a scope. */
+  url(scope: string): string;
   /** Loses everything the server holds in memory for the scope. */
   restart(scope: string): Promise<void>;
   stop(): Promise<void>;
@@ -49,8 +52,8 @@ export function conformance(name: string, start: () => Promise<Target>) {
       clientTime: 0,
     });
 
-    async function connect(scope: string) {
-      const transport = target.transport(scope);
+    async function connect(scope: string, query = "user=tester") {
+      const transport = target.transport(scope, query);
       const frames: ServerFrame[] = [];
       transport.onMessage((data) => frames.push(decodeServerFrame(data)));
       const closed = new Promise<number>((resolve) => transport.onClose(resolve));
@@ -70,17 +73,28 @@ export function conformance(name: string, start: () => Promise<Target>) {
       };
     }
 
+    const hello = (extra: Partial<Extract<ClientFrame, { type: "hello" }>> = {}): ClientFrame => ({
+      type: "hello",
+      clientId: `client-${++ids}`,
+      protocolVersion: PROTOCOL_VERSION,
+      appVersion: "v2",
+      cursor: 0,
+      pending: 0,
+      ...extra,
+    });
+
     async function join(scope: string, cursor = 0, appVersion = "v2") {
       const link = await connect(scope);
-      link.send({
-        type: "hello",
-        clientId: `client-${++ids}`,
-        protocolVersion: PROTOCOL_VERSION,
-        appVersion,
-        cursor,
-        pending: 0,
-      });
+      link.send(hello({ cursor, appVersion }));
       return link;
+    }
+
+    async function ticket(scope: string, user: string) {
+      const response = await fetch(`${target.url(scope)}/ticket`, {
+        method: "POST",
+        headers: { authorization: user },
+      });
+      return ((await response.json()) as { ticket: string }).ticket;
     }
 
     /** Joins and consumes the welcome and snapshot of a new client. */
@@ -167,6 +181,75 @@ export function conformance(name: string, start: () => Promise<Target>) {
         expect(snapshot).toMatchObject({ type: "snapshot", seq: 5 });
         expect(snapshot?.type === "snapshot" && snapshot.entries).toHaveLength(5);
       }
+    });
+
+    test("auth: no identity, no session", async () => {
+      const scope = newScope();
+      const link = await connect(scope, "");
+      link.send(hello());
+      expect(await link.closed).toBe(CLOSE.unauthorized);
+      const response = await fetch(`${target.url(scope)}/ticket`, { method: "POST" });
+      expect(response.status).toBe(401);
+    });
+
+    test("auth: a ticket works once", async () => {
+      const scope = newScope();
+      const once = await ticket(scope, "ana");
+      const first = await connect(scope, "");
+      first.send(hello({ ticket: once }));
+      expect(await first.take(1)).toMatchObject([{ type: "welcome" }]);
+      const second = await connect(scope, "");
+      second.send(hello({ ticket: once }));
+      expect(await second.closed).toBe(CLOSE.unauthorized);
+    });
+
+    test("auth: other origins need to be listed and get CORS headers", async () => {
+      const url = `${target.url(newScope())}/ticket`;
+      const from = (origin: string, method = "POST") =>
+        fetch(url, { method, headers: { origin, authorization: "ana" } });
+      expect((await from("https://evil.example")).status).toBe(403);
+      const listed = await from("https://app.example");
+      expect(listed.headers.get("access-control-allow-origin")).toBe("https://app.example");
+      const preflight = await from("https://app.example", "OPTIONS");
+      expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
+    });
+
+    test("auth: asks to renew, and closes a session that is not renewed", async () => {
+      const scope = newScope();
+      const lazy = await connect(scope, "user=ana&ttl=1500");
+      const keen = await connect(scope, "user=bo&ttl=1500");
+      for (const link of [lazy, keen]) link.send(hello());
+      const [, , asked] = await keen.take(3);
+      expect(asked).toMatchObject({ type: "reauth" });
+      keen.send({ type: "auth", ticket: await ticket(scope, "bo") });
+      expect(await lazy.closed).toBe(CLOSE.sessionExpired);
+      keen.send({ type: "ping" });
+      expect(await keen.take(1)).toEqual([{ type: "pong" }]);
+    });
+
+    test("auth: permission is checked when the command is applied", async () => {
+      const scope = newScope();
+      const admin = await ready(scope);
+      const queued = command("add", "parcel", "queued-offline");
+      admin.send(command("ban", "tester"));
+      await admin.take(2);
+      const back = await join(scope);
+      await back.take(2);
+      back.send(queued);
+      expect(await back.take(1)).toMatchObject([{ status: "rejected", reason: "forbidden" }]);
+    });
+
+    test("auth: a revoked device is cut off and cannot say hello again", async () => {
+      const scope = newScope();
+      const admin = await ready(scope);
+      const phone = await connect(scope);
+      phone.send(hello({ clientId: "phone" }));
+      await phone.take(2);
+      admin.send(command("revoke", "phone"));
+      expect(await phone.closed).toBe(CLOSE.revoked);
+      const again = await connect(scope);
+      again.send(hello({ clientId: "phone" }));
+      expect(await again.closed).toBe(CLOSE.revoked);
     });
 
     test("protocol: unsupported versions and bad frames close the connection", async () => {

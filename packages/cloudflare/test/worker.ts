@@ -12,7 +12,7 @@ const mutators: Record<string, Mutator> = {
   },
 };
 
-export const Scope = pwduckScope({ mutators });
+export const Scope = pwduckScope({ auth: "none", mutators });
 
 export default {
   fetch: (request: Request, env: { SCOPE: DurableObjectNamespace }) =>

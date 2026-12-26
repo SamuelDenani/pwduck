@@ -21,6 +21,7 @@ async function start() {
   const dataDir = mkdtempSync(join(tmpdir(), "pwduck-sse-"));
   const server = createHomelabServer({
     dataDir,
+    auth: "none",
     mutators: { add: (context, args) => context.put(`item/${args as string}`, true) },
   });
   const port = await server.listen(0);

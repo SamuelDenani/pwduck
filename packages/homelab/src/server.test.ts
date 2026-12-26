@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 async function start(port = 0, options: Partial<HomelabOptions> = {}) {
-  const server = createHomelabServer({ mutators, dataDir, ...options });
+  const server = createHomelabServer({ auth: "none", mutators, dataDir, ...options });
   const actual = await server.listen(port);
   let open = true;
   const close = async () => {
@@ -102,7 +102,7 @@ function raw(port: number, path = "/sync/gate") {
 
 test("refuses bad paths and frames, and drops idle connections", async () => {
   const onError = vi.fn();
-  const { port } = await start(0, { onError, idleMs: 200, appVersion: "v2" });
+  const { port } = await start(0, { onError, idleMs: 1000, appVersion: "v2" });
 
   expect(await raw(port, "/sync/..%2Fescape").closed).toBe(1006);
   expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(404);

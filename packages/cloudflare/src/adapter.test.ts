@@ -25,7 +25,7 @@ function setup() {
     },
   };
   const onError = vi.fn();
-  const Scope = pwduckScope({ mutators: {}, appVersion: "v2", onError });
+  const Scope = pwduckScope({ auth: "none", mutators: {}, appVersion: "v2", onError });
   const object = new Scope(ctx as unknown as DurableObjectState);
   return { db, object, sockets, onError };
 }
