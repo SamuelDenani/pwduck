@@ -1,23 +1,47 @@
 # Pendências que dependem de você
 
-A v1 está implementada e testada só em máquina local e no CI. Os itens abaixo ficaram de fora porque publicam algo, geram custo ou precisam de um aparelho seu.
+A v1 passa nos testes locais e no CI, e o app de exemplo roda neste Mac, só na tailnet. Os itens
+abaixo ficaram de fora porque publicam algo, geram custo ou precisam de um aparelho seu.
 
-## 1. Testar em uma conta Cloudflare de verdade
+## 1. Testar no celular
 
-**Por quê:** o adaptador só rodou no runtime local (Miniflare). Hibernação, alarmes e limites reais não foram verificados.
-**Como:** autorizar um deploy de teste do `packages/example` e dizer em qual conta. Se precisar de token, ele vai para os environments do GitHub.
+**Por quê:** a instalação, o segundo plano e a rede instável no iOS e no Android não foram
+verificados em aparelho. O que foi conferido é o Chromium no Mac, pelo endereço https: critérios de
+instalação sem erros, sincronização e fila offline. O iOS Simulator não serve porque o Xcode não
+está instalado.
+**Como:**
 
-## 2. Testar no homelab
+1. No iPad e no S25, com o Tailscale ligado, abrir
+   `https://samuels-macbook-air.taile42608.ts.net:4848`.
+2. Instalar: no Android, "Instalar app" no menu do Chrome; no iOS, Compartilhar e "Adicionar à Tela
+   de Início" no Safari.
+3. Abrir pelo ícone, registrar uma unidade e ver se aparece no outro aparelho.
+4. Ligar o modo avião, registrar outra, fechar o app, reabrir, desligar o modo avião e ver se ela é
+   confirmada uma vez só.
 
-**Por quê:** o adaptador só rodou em processo local, sem proxy nem HTTPS na frente.
-**Como:** autorizar o deploy e dizer o domínio. Antes de expor na internet, falta restringir quais escopos podem ser criados: hoje abrir um escopo novo cria o arquivo dele antes da autenticação.
+O servidor não volta sozinho se o Mac reiniciar. O README diz como subir e derrubar.
 
-## 3. Testar em um celular
+## 2. Testar em uma conta Cloudflare de verdade
 
-**Por quê:** instalação, segundo plano e rede instável no iOS e no Android não foram verificados. O exemplo ainda não tem ícones.
-**Como:** depois do item 1 ou 2 (o service worker exige HTTPS), abrir o exemplo no aparelho e instalar na tela inicial.
+**Por quê:** o adaptador só rodou no runtime local (Miniflare). Hibernação, alarmes e limites reais
+não foram verificados.
+**Como:** autorizar um deploy de teste do `packages/example` e dizer em qual conta. Se precisar de
+token, ele vai para os environments do GitHub.
 
-## 4. Decidir sobre publicação no npm
+## 3. Testar no homelab
 
-**Por quê:** publicar é público e difícil de desfazer. Os pacotes hoje exportam TypeScript direto, então também faltaria um passo de build.
+**Por quê:** o adaptador só rodou em processo local e neste Mac, atrás do `tailscale serve`.
+**Como:** autorizar o deploy e dizer o domínio. O exemplo não tem login (`auth: "none"`), então
+antes de expor na internet ele precisa de um.
+
+## 4. Decidir se precisa de escopos dinâmicos
+
+**Por quê:** os escopos agora são uma lista fixa na configuração do servidor. Um app com um escopo
+por usuário ou por casa teria que listar todos.
+**Como:** dizer qual é o primeiro app e como ele separa os dados (decisão D11 da issue #1).
+
+## 5. Decidir sobre publicação no npm
+
+**Por quê:** publicar é público e difícil de desfazer. Os pacotes hoje exportam TypeScript direto,
+então também faltaria um passo de build.
 **Como:** dizer se e quando publicar, e com qual escopo.

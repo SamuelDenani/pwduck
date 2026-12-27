@@ -43,6 +43,35 @@ that used that device, so it cannot come back under another `clientId`. Removing
 access (their password, their permission) is still up to the app. A `clientId` belongs to the first
 person who used it: on a shared computer, open one store per user.
 
+## Run the example on your phone
+
+A Mac in your tailnet can serve it over HTTPS. Start the app, which listens on loopback only:
+
+```sh
+pnpm install
+pnpm --filter @pwduck/example start
+```
+
+Check with `tailscale serve status` that port 4848 is free, then publish it to the tailnet:
+
+```sh
+tailscale serve --bg --https=4848 http://127.0.0.1:4848
+```
+
+The address is `https://<machine>.<tailnet>.ts.net:4848`, shown by `tailscale serve status`. Open it
+on a phone in the same tailnet and install it: Chrome on Android offers "Install app", Safari on
+iOS has Share, then "Add to Home Screen". The example has no login, so anyone in the tailnet can
+read and write it. Never use `tailscale funnel` for it.
+
+To take it down:
+
+```sh
+tailscale serve --https=4848 off
+```
+
+Then stop the app with Ctrl+C. If it runs in the background:
+`kill $(lsof -t -iTCP:4848 -sTCP:LISTEN)`. Its data stays in `packages/example/data`.
+
 A browser only gives a PWA its service worker and Web Locks over HTTPS or on localhost, so a
 homelab server needs TLS in front of it.
 
