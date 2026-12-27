@@ -37,6 +37,12 @@ Both adapters take the same three things:
 - `auth`: `"none"`, or an `authenticate` function. It runs before a scope is created.
 - `mutators`: what the app can do.
 
+`authenticate` returns `{ user, session }`: `user` is a stable id of the person, `session` of this
+login, the same across renewals. A mutator that calls `context.revoke(clientId)` revokes the logins
+that used that device, so it cannot come back under another `clientId`. Removing the person's
+access (their password, their permission) is still up to the app. A `clientId` belongs to the first
+person who used it: on a shared computer, open one store per user.
+
 A browser only gives a PWA its service worker and Web Locks over HTTPS or on localhost, so a
 homelab server needs TLS in front of it.
 

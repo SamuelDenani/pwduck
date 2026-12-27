@@ -23,7 +23,10 @@ function setup() {
   const server = createServer({
     storage: memoryStorage(),
     connections: () => open,
-    mutators: { add: (context) => context.put("by", context.user) },
+    mutators: {
+      add: (context) => context.put("by", context.user),
+      revoke: (context, id) => context.revoke(id as string),
+    },
     requireIdentity: true,
     now: () => clock.time,
     reauthLeadMs: 100,
@@ -72,7 +75,7 @@ test("takes the identity from the handshake or from a single use ticket", () => 
   hello(anonymous);
   expect(anonymous.closed).toBe(CLOSE.unauthorized);
 
-  const cookie = connect({ identity: { user: "ana" } });
+  const cookie = connect({ identity: { user: "ana", session: "s-ana" } });
   hello(cookie);
   add(cookie);
   expect(cookie.inbox).toContainEqual({
@@ -81,15 +84,15 @@ test("takes the identity from the handshake or from a single use ticket", () => 
     changes: [{ op: "put", key: "by", value: "ana" }],
   });
 
-  const { ticket } = server.issueTicket({ user: "bo" });
+  const { ticket } = server.issueTicket({ user: "bo", session: "s-bo" });
   const first = connect();
-  hello(first, ticket);
+  hello(first, ticket, "bo-device");
   expect(first.closed).toBeUndefined();
-  const second = connect({ identity: { user: "ana" } });
+  const second = connect({ identity: { user: "ana", session: "s-ana" } });
   hello(second, ticket);
   expect(second.closed).toBe(CLOSE.unauthorized);
 
-  const late = server.issueTicket({ user: "bo" });
+  const late = server.issueTicket({ user: "bo", session: "s-bo" });
   clock.time += 50;
   const slow = connect();
   hello(slow, late.ticket);
@@ -99,8 +102,8 @@ test("takes the identity from the handshake or from a single use ticket", () => 
 test("asks to renew once, accepts a ticket and closes what expired", () => {
   const { server, connect, say, hello, add, clock } = setup();
   expect(server.tick()).toBeUndefined();
-  const link = connect({ identity: { user: "ana", expiresAt: 1300 } });
-  const silent = connect({ identity: { user: "x", expiresAt: 5000 } });
+  const link = connect({ identity: { user: "ana", session: "s-ana", expiresAt: 1300 } });
+  const silent = connect({ identity: { user: "x", session: "s-x", expiresAt: 5000 } });
   expect(server.tick()).toBe(1300);
   hello(link);
   expect(server.tick()).toBe(1200);
@@ -111,7 +114,10 @@ test("asks to renew once, accepts a ticket and closes what expired", () => {
     { type: "reauth", expiresAt: 1300 },
   ]);
 
-  say(link, { type: "auth", ticket: server.issueTicket({ user: "ana", expiresAt: 2000 }).ticket });
+  say(link, {
+    type: "auth",
+    ticket: server.issueTicket({ user: "ana", session: "s-ana", expiresAt: 2000 }).ticket,
+  });
   expect(server.tick()).toBe(1900);
   clock.time = 2000;
   add(link);
@@ -122,17 +128,47 @@ test("asks to renew once, accepts a ticket and closes what expired", () => {
   server.tick();
   expect(silent.closed).toBe(CLOSE.sessionExpired);
 
-  const stale = connect({ identity: { user: "ana", expiresAt: 1 } });
+  const stale = connect({ identity: { user: "ana", session: "s-ana", expiresAt: 1 } });
   hello(stale);
   expect(stale.closed).toBe(CLOSE.sessionExpired);
 });
 
 test("refuses a bad renewal", () => {
   const { connect, say, hello } = setup();
-  const link = connect({ identity: { user: "ana" } });
+  const link = connect({ identity: { user: "ana", session: "s-ana" } });
   hello(link);
   say(link, { type: "auth", ticket: "nope" });
   expect(link.closed).toBe(CLOSE.unauthorized);
+});
+
+test("a revoked device is deaf and mute even before its socket finishes closing", () => {
+  const { connect, say, hello, add } = setup();
+  const admin = connect({ identity: { user: "ana", session: "admin" } });
+  hello(admin, undefined, "desk");
+  const phone = connect({ identity: { user: "ana", session: "phone" } });
+  hello(phone, undefined, "phone");
+  phone.inbox.length = 0;
+
+  say(admin, { type: "command", id: "r", name: "revoke", args: "phone", clientTime: 0 });
+  expect([phone.closed, phone.inbox]).toEqual([CLOSE.revoked, []]);
+  // The fake socket stays open, as a real one does until the close handshake ends.
+  add(phone);
+  expect(admin.inbox.some((f) => f.type === "ack" && f.id === "1")).toBe(false);
+});
+
+test("revoking yourself still answers the command, and a renewal cannot switch person", () => {
+  const { server, connect, say, hello } = setup();
+  const desk = connect({ identity: { user: "ana", session: "desk" } });
+  hello(desk, undefined, "desk");
+  const { ticket } = server.issueTicket({ user: "bo", session: "s-bo" });
+  say(desk, { type: "auth", ticket });
+  expect(desk.closed).toBe(CLOSE.unauthorized);
+
+  const own = connect({ identity: { user: "bo", session: "own" } });
+  hello(own, undefined, "own");
+  say(own, { type: "command", id: "me", name: "revoke", args: "own", clientTime: 0 });
+  expect(own.inbox.slice(-2)).toMatchObject([{ type: "patch" }, { type: "ack" }]);
+  expect(own.closed).toBe(CLOSE.revoked);
 });
 
 test("parses only the sync paths", () => {
@@ -147,7 +183,7 @@ test("handles the HTTP side: origin, cookie, ticket and stream", async () => {
   const { server } = setup();
   const sse = createSseHub({ receive: () => {} });
   const authenticate = vi.fn((request: Request) =>
-    request.headers.get("cookie") ? { user: "ana" } : undefined,
+    request.headers.get("cookie") ? { user: "ana", session: "s-ana" } : undefined,
   );
   const auth: Auth = { authenticate, origins: ["https://app.example"] };
   let stored = true;
@@ -168,7 +204,9 @@ test("handles the HTTP side: origin, cookie, ticket and stream", async () => {
   const upgrade = { ...cookie, upgrade: "websocket" };
 
   expect(await run("/nope")).toHaveProperty("status", 404);
-  expect(await run("/sync/a", { headers: upgrade })).toEqual({ identity: { user: "ana" } });
+  expect(await run("/sync/a", { headers: upgrade })).toEqual({
+    identity: { user: "ana", session: "s-ana" },
+  });
   expect(await run("/sync/a", { headers: { ...upgrade, origin: "http://host" } })).toHaveProperty(
     "identity",
   );

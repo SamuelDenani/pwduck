@@ -1,4 +1,5 @@
 import type { Change, ClientFrame, Entry, Json } from "@pwduck/protocol";
+import { revokeDevice } from "./revocation.ts";
 import type { Ack, Storage } from "./storage.ts";
 
 export type Command = Extract<ClientFrame, { type: "command" }>;
@@ -10,15 +11,18 @@ export class Rejection extends Error {
 
 export type MutatorContext = {
   clientId: string;
-  /** Who is connected, as told by authentication. */
-  user: Json;
+  /** Who is connected, as told by authentication. Null without authentication. */
+  user: string | null;
   get(key: string): Json | undefined;
   list(prefix?: string): Entry[];
   put(key: string, value: Json): void;
   delete(key: string): void;
   /** Rejects when the command expects a version other than `current`. */
   checkVersion(current: number): void;
-  /** Cuts a device off: its connections close and it cannot come back under this id. */
+  /**
+   * Cuts a device off: the logins that used it are refused from now on, under any `clientId`, and
+   * their connections close. Without authentication only the `clientId` is refused.
+   */
   revoke(clientId: string): void;
 };
 
@@ -38,13 +42,14 @@ export type ApplyOptions = {
 
 const MONTH = 30 * 24 * 60 * 60 * 1000;
 
-type Applied = { ack: Ack; changes?: Change[]; revoked?: Set<string> };
+type Revoked = { clients: Set<string>; sessions: Set<string> };
+type Applied = { ack: Ack; changes?: Change[]; revoked?: Revoked };
 
 /** Applies a command exactly once. `changes` is set only when this call changed the log. */
 export function applyCommand(
   options: ApplyOptions,
   command: Command,
-  session: { clientId: string; user: Json },
+  session: { clientId: string; user: string | null },
 ): Applied {
   const { storage, mutators, keepChanges = 1000, keepCommandsMs = MONTH, now = Date.now } = options;
 
@@ -100,8 +105,11 @@ export function applyCommand(
       // Logged even when empty: the client waits for this seq to settle the action.
       storage.append({ seq, changes });
       storage.trim(seq - Math.max(1, keepChanges));
-      for (const clientId of revoked) storage.setPrivate(revokedKey(clientId), true);
-      result = { ack: { type: "ack", id: command.id, status: "applied", seq }, changes, revoked };
+      result = { ack: { type: "ack", id: command.id, status: "applied", seq }, changes };
+      if (revoked.size) {
+        const sessions = [...revoked].flatMap((id) => revokeDevice(storage, at, id));
+        result.revoked = { clients: revoked, sessions: new Set(sessions) };
+      }
     } else {
       result = { ack: { type: "ack", id: command.id, status: "rejected", reason } };
     }
@@ -110,8 +118,6 @@ export function applyCommand(
     return result;
   });
 }
-
-export const revokedKey = (clientId: string) => `revoked:${clientId}`;
 
 /** The rejection reason, or nothing when the mutator accepted. */
 function run(
