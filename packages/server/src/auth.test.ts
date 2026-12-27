@@ -150,11 +150,20 @@ test("handles the HTTP side: origin, cookie, ticket and stream", async () => {
     request.headers.get("cookie") ? { user: "ana" } : undefined,
   );
   const auth: Auth = { authenticate, origins: ["https://app.example"] };
+  let stored = true;
   const run = async (path: string, init: RequestInit = {}, open: Auth = auth) => {
     const request = new Request(`http://host${path}`, init);
-    const handled = await handleSync(request, open, server, sse);
+    const handled = await handleSync(request, open, {
+      exists: () => stored,
+      open: () => ({ server, sse }),
+    });
     return "response" in handled ? handled.response : handled.websocket;
   };
+  // A scope with nothing stored issued no ticket, so without a login there is nothing to do.
+  stored = false;
+  expect(await run("/sync/a", { headers: { upgrade: "websocket" } })).toHaveProperty("status", 401);
+  expect(await run("/sync/a?conn=x", { method: "POST" })).toHaveProperty("status", 410);
+  stored = true;
   const cookie = { cookie: "s=1" };
   const upgrade = { ...cookie, upgrade: "websocket" };
 

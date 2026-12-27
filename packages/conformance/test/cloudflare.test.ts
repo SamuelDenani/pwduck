@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { SseTransport, WebSocketTransport } from "@pwduck/client";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { rolldown } from "rolldown";
-import { conformance } from "../src/index.ts";
+import { conformance, scopes } from "../src/index.ts";
 
 for (const [name, scheme, Transport] of [
   ["WebSocket", "ws", WebSocketTransport],
@@ -30,6 +31,17 @@ for (const [name, scheme, Transport] of [
     return {
       transport: (scope, query) => new Transport(`${scheme}://${url.host}/sync/${scope}?${query}`),
       url: (scope) => `http://${url.host}/sync/${scope}`,
+      async stored(scope) {
+        const id = (await runtime.getDurableObjectNamespace("SCOPE")).idFromName(scope);
+        const file = join(dataDir, "do", "-Scope", `${id}.sqlite`);
+        if (!existsSync(file)) return false;
+        // An undeclared scope must not even get an object. A declared one may, but with no tables.
+        if (!scopes.includes(scope)) return true;
+        const db = new DatabaseSync(file, { readOnly: true });
+        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+        db.close();
+        return tables.some((table) => !String(table.name).startsWith("_cf_"));
+      },
       restart: (name) =>
         runtime.unsafeEvictDurableObject("", "Scope", { name, webSockets: "close" }),
       async stop() {

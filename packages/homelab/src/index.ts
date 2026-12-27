@@ -1,12 +1,12 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { CLOSE } from "@pwduck/protocol";
 import {
+  type Access,
   type AppOptions,
-  type Auth,
   type Connection,
   type ConnectionState,
   createServer,
@@ -20,17 +20,17 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
 import { serveFile } from "./static.ts";
 
-export type HomelabOptions = AppOptions & {
-  auth: Auth;
-  /** One SQLite file per scope is created here. */
-  dataDir: string;
-  /** The built app, served on every path outside `/sync/`. */
-  staticDir?: string;
-  /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
-  idleMs?: number;
-  /** How often session expiry is checked. */
-  tickMs?: number;
-};
+export type HomelabOptions = AppOptions &
+  Access & {
+    /** One SQLite file per scope is created here. */
+    dataDir: string;
+    /** The built app, served on every path outside `/sync/`. */
+    staticDir?: string;
+    /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
+    idleMs?: number;
+    /** How often session expiry is checked. */
+    tickMs?: number;
+  };
 
 const toRequest = (incoming: IncomingMessage) => {
   const headers = new Headers();
@@ -52,6 +52,7 @@ export function createHomelabServer(options: HomelabOptions) {
     dataDir,
     staticDir,
     auth,
+    scopes: declared,
     idleMs = 60_000,
     tickMs = 1000,
     onError = console.error,
@@ -62,8 +63,10 @@ export function createHomelabServer(options: HomelabOptions) {
   const scopes = new Map<string, ReturnType<typeof openScope>>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
+  const fileOf = (name: string) => join(dataDir, `${name}.sqlite`);
+
   function openScope(name: string) {
-    const db = openDatabase(join(dataDir, `${name}.sqlite`));
+    const db = openDatabase(fileOf(name));
     const connections = new Set<Connection>();
     const server = createServer({
       ...app,
@@ -76,8 +79,6 @@ export function createHomelabServer(options: HomelabOptions) {
     return { db, server, connections, sse };
   }
 
-  // shortcut: naming a scope creates its file, even before authentication. Add an allow list
-  // of scopes before exposing this to the internet.
   function scopeOf(name: string) {
     let scope = scopes.get(name);
     if (!scope) {
@@ -93,8 +94,12 @@ export function createHomelabServer(options: HomelabOptions) {
       if (staticDir === undefined) return { response: new Response(null, { status: 404 }) };
       return serveFile(staticDir, request).then((response) => ({ response }));
     }
-    const { server, sse } = scopeOf(path.scope);
-    return handleSync(request, auth, server, sse);
+    const name = path.scope;
+    if (!declared.includes(name)) return { response: new Response(null, { status: 404 }) };
+    return handleSync(request, auth, {
+      exists: () => existsSync(fileOf(name)),
+      open: () => scopeOf(name),
+    });
   }
 
   function accept(socket: WebSocket, scopeName: string, initial: ConnectionState) {

@@ -14,6 +14,21 @@ export type Auth =
       origins?: string[];
     };
 
+/** What a server accepts, on any adapter. */
+export type Access = {
+  auth: Auth;
+  /** The only scopes that exist. Any other name is refused before anything is created for it. */
+  scopes: string[];
+};
+
+/** One scope, opened only once a request has earned it. */
+export type ScopeHandle = {
+  /** Whether anything was ever stored for this scope. */
+  exists(): boolean;
+  /** Creates the scope on first use. */
+  open(): { server: Server; sse: ReturnType<typeof createSseHub> };
+};
+
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
 /** `/sync/<scope>` or `/sync/<scope>/ticket`. The scope is safe as a file and object name. */
@@ -41,12 +56,14 @@ async function readBody(request: Request) {
   return new Blob(chunks as BlobPart[]).text();
 }
 
-/** Everything that happens over HTTP, the same on every adapter. */
+/**
+ * Everything that happens over HTTP, the same on every adapter. The caller has checked that the
+ * scope is declared.
+ */
 export async function handleSync(
   request: Request,
   auth: Auth,
-  server: Server,
-  sse: ReturnType<typeof createSseHub>,
+  scope: ScopeHandle,
 ): Promise<Handled> {
   const url = new URL(request.url);
   const path = parseSyncPath(url.pathname);
@@ -77,13 +94,15 @@ export async function handleSync(
     const identity = await auth.authenticate(request, path.scope);
     if (!identity) return reply(401, cors);
     const headers = { ...cors, "content-type": "application/json", "cache-control": "no-store" };
-    return reply(200, headers, JSON.stringify(server.issueTicket(identity)));
+    return reply(200, headers, JSON.stringify(scope.open().server.issueTicket(identity)));
   }
 
   if (request.method === "POST") {
     const data = await readBody(request);
     if (data === undefined) return reply(413, cors);
-    return reply(sse.post(url.searchParams.get("conn") ?? "", data), cors);
+    // A scope that was never stored has no streams.
+    if (!scope.exists()) return reply(410, cors);
+    return reply(scope.open().sse.post(url.searchParams.get("conn") ?? "", data), cors);
   }
 
   const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
@@ -92,9 +111,11 @@ export async function handleSync(
 
   const identity =
     auth !== "none" && sameOrigin ? await auth.authenticate(request, path.scope) : undefined;
+  // Without a login the only way in is a ticket, and a scope that was never stored issued none.
+  if (auth !== "none" && !identity && !scope.exists()) return reply(401, cors);
   const state: ConnectionState = identity ? { identity } : {};
   if (upgrade) return { websocket: state };
-  const response = sse.open(state);
+  const response = scope.open().sse.open(state);
   for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
   return { response };
 }

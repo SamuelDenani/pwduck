@@ -1,10 +1,10 @@
 import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { pwduckScope, routeSync } from "@pwduck/cloudflare";
-import { appOptions, auth } from "../src/app.ts";
+import { appOptions, auth, scopes } from "../src/app.ts";
 
-export const Scope = pwduckScope({ ...appOptions, auth });
+export const Scope = pwduckScope({ ...appOptions, auth, scopes });
 
 export default {
   fetch: (request: Request, env: { SCOPE: DurableObjectNamespace }) =>
-    routeSync(request, env.SCOPE) ?? new Response(null, { status: 404 }),
+    routeSync(request, env.SCOPE, scopes) ?? new Response(null, { status: 404 }),
 };

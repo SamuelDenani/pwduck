@@ -22,6 +22,7 @@ async function start() {
   const server = createHomelabServer({
     dataDir,
     auth: "none",
+    scopes: ["gate", "missing"],
     mutators: { add: (context, args) => context.put(`item/${args as string}`, true) },
   });
   const port = await server.listen(0);

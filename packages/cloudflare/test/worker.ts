@@ -12,9 +12,11 @@ const mutators: Record<string, Mutator> = {
   },
 };
 
-export const Scope = pwduckScope({ auth: "none", mutators });
+const scopes = ["gate", "garage", "sleepy", "evicted"];
+
+export const Scope = pwduckScope({ auth: "none", scopes, mutators });
 
 export default {
   fetch: (request: Request, env: { SCOPE: DurableObjectNamespace }) =>
-    routeSync(request, env.SCOPE) ?? new Response(null, { status: 404 }),
+    routeSync(request, env.SCOPE, scopes) ?? new Response(null, { status: 404 }),
 };

@@ -17,6 +17,8 @@ export type Target = {
   transport(scope: string, query: string): Transport;
   /** The http address of a scope. */
   url(scope: string): string;
+  /** Whether the server has anything stored for the scope. */
+  stored(scope: string): Promise<boolean>;
   /** Loses everything the server holds in memory for the scope. */
   restart(scope: string): Promise<void>;
   stop(): Promise<void>;
@@ -185,11 +187,43 @@ export function conformance(name: string, start: () => Promise<Target>) {
 
     test("auth: no identity, no session", async () => {
       const scope = newScope();
+      await ready(scope);
       const link = await connect(scope, "");
       link.send(hello());
       expect(await link.closed).toBe(CLOSE.unauthorized);
       const response = await fetch(`${target.url(scope)}/ticket`, { method: "POST" });
       expect(response.status).toBe(401);
+    });
+
+    /** Every way in: the ticket request, a WebSocket, a stream and a posted frame. */
+    async function knock(scope: string, query: string, headers: Record<string, string>) {
+      const url = target.url(scope);
+      const ticketStatus = (await fetch(`${url}/ticket`, { method: "POST", headers })).status;
+      const link = target.transport(scope, query);
+      const connected = await link.connect().then(
+        () => true,
+        () => false,
+      );
+      link.close();
+      const stream = await fetch(`${url}?${query}`, { headers: { accept: "text/event-stream" } });
+      await stream.body?.cancel();
+      const post = await fetch(`${url}?conn=x`, { method: "POST", body: encode(hello()) });
+      return [ticketStatus, connected, stream.status, post.status];
+    }
+
+    test("auth: no login, nothing is stored", async () => {
+      const scope = newScope();
+      expect(await knock(scope, "", {})).toEqual([401, false, 401, 410]);
+      expect(await target.stored(scope)).toBe(false);
+      // The check itself works: after a login there is something.
+      await ready(scope);
+      expect(await target.stored(scope)).toBe(true);
+    });
+
+    test("scopes: an undeclared one is refused even with a login, and nothing is stored", async () => {
+      const refused = [404, false, 404, 404];
+      expect(await knock("unknown", "user=ana", { authorization: "ana" })).toEqual(refused);
+      expect(await target.stored("unknown")).toBe(false);
     });
 
     test("auth: a ticket works once", async () => {
