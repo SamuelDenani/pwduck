@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Encomendas</title>
+  <rect width="512" height="512" fill="#14532d"/>
+  <!-- A parcel, inside the central 80% that masks never cut. -->
+  <path fill="#f4c27a" d="M256 112 396 184 256 256 116 184z"/>
+  <path fill="#d99a4e" d="M116 184 256 256v152l-140-72z"/>
+  <path fill="#b97a33" d="M396 184 256 256v152l140-72z"/>
+  <path fill="#14532d" d="m171 156 140 72v52l-28 14v-52l-140-72z" opacity=".55"/>
+</svg>
