@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Encomendas</title>
   <rect width="512" height="512" fill="#14532d"/>
   <!-- A parcel, inside the central 80% that masks never cut. -->
   <path fill="#f4c27a" d="M256 112 396 184 256 256 116 184z"/>
