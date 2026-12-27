@@ -42,6 +42,8 @@ export function conformance(name: string, start: () => Promise<Target>) {
     async function restart(scope: string) {
       for (const transport of open.splice(0)) transport.close();
       await target.restart(scope);
+      // Lets fetch drop its pooled sockets to the old server instead of reusing one.
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
     const newScope = () => `scope-${++scopes}`;
@@ -91,8 +93,8 @@ export function conformance(name: string, start: () => Promise<Target>) {
       return link;
     }
 
-    async function ticket(scope: string, user: string) {
-      const response = await fetch(`${target.url(scope)}/ticket`, {
+    async function ticket(scope: string, user: string, session = user) {
+      const response = await fetch(`${target.url(scope)}/ticket?session=${session}`, {
         method: "POST",
         headers: { authorization: user },
       });
@@ -273,17 +275,45 @@ export function conformance(name: string, start: () => Promise<Target>) {
       expect(await back.take(1)).toMatchObject([{ status: "rejected", reason: "forbidden" }]);
     });
 
-    test("auth: a revoked device is cut off and cannot say hello again", async () => {
+    /** A device with its own login, saying hello under `clientId`. */
+    async function device(scope: string, clientId: string, user: string, session: string) {
+      const link = await connect(scope, `user=${user}&session=${session}`);
+      link.send(hello({ clientId }));
+      return link;
+    }
+
+    test("revocation: the open connection drops and the login stays out", async () => {
       const scope = newScope();
       const admin = await ready(scope);
-      const phone = await connect(scope);
-      phone.send(hello({ clientId: "phone" }));
+      const phone = await device(scope, "phone", "tester", "phone-login");
       await phone.take(2);
       admin.send(command("revoke", "phone"));
       expect(await phone.closed).toBe(CLOSE.revoked);
-      const again = await connect(scope);
-      again.send(hello({ clientId: "phone" }));
-      expect(await again.closed).toBe(CLOSE.revoked);
+
+      // The same id, then a new one: both refused, before and after a restart.
+      const same = await device(scope, "phone", "tester", "phone-login");
+      expect(await same.closed).toBe(CLOSE.revoked);
+      await restart(scope);
+      const renamed = await device(scope, "phone-2", "tester", "phone-login");
+      expect(await renamed.closed).toBe(CLOSE.revoked);
+      const once = await ticket(scope, "tester", "phone-login");
+      const ticketed = await connect(scope, "");
+      ticketed.send(hello({ clientId: "phone-3", ticket: once }));
+      expect(await ticketed.closed).toBe(CLOSE.revoked);
+
+      // Another login of the same person is another device.
+      const laptop = await device(scope, "laptop", "tester", "laptop-login");
+      expect(await laptop.take(1)).toMatchObject([{ type: "welcome" }]);
+    });
+
+    test("revocation: a clientId belongs to whoever used it first", async () => {
+      const scope = newScope();
+      const owner = await device(scope, "tablet", "ana", "ana-login");
+      await owner.take(2);
+      const thief = await device(scope, "tablet", "bo", "bo-login");
+      expect(await thief.closed).toBe(CLOSE.unauthorized);
+      const again = await device(scope, "tablet", "ana", "ana-login-2");
+      expect(await again.take(1)).toMatchObject([{ type: "welcome" }]);
     });
 
     test("protocol: unsupported versions and bad frames close the connection", async () => {

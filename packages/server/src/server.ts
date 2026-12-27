@@ -4,13 +4,22 @@ import {
   decodeClientFrame,
   encode,
   isSupportedVersion,
-  type Json,
   type ServerFrame,
 } from "@pwduck/protocol";
-import { type ApplyOptions, applyCommand, revokedKey } from "./mutate.ts";
+import { type ApplyOptions, applyCommand } from "./mutate.ts";
+import { bindDevice, isRevoked } from "./revocation.ts";
 
 /** Who authentication says is there. Without `expiresAt` the session does not expire. */
-export type Identity = { user: Json; expiresAt?: number };
+export type Identity = {
+  /** Stable id of the person. A device stays theirs. */
+  user: string;
+  /**
+   * Id of this login, the same across renewals and different on every device: revoking a device
+   * revokes it. An id, never the credential itself.
+   */
+  session: string;
+  expiresAt?: number;
+};
 
 /** What the server knows about a connection. JSON, so it survives hibernation. */
 export type ConnectionState = {
@@ -67,15 +76,15 @@ export function createServer(options: ServerOptions) {
     if (!isSupportedVersion(hello.protocolVersion)) {
       return connection.close(CLOSE.unsupportedVersion);
     }
-    if (storage.getPrivate(revokedKey(hello.clientId), now())) {
-      return connection.close(CLOSE.revoked);
-    }
+    if (isRevoked(storage, now(), hello.clientId)) return connection.close(CLOSE.revoked);
     const identity =
       hello.ticket === undefined ? connection.load()?.identity : redeem(hello.ticket);
     if (!identity && (hello.ticket !== undefined || options.requireIdentity)) {
       return connection.close(CLOSE.unauthorized);
     }
     if (expired(identity)) return connection.close(CLOSE.sessionExpired);
+    const refused = identity && bindDevice(storage, now(), hello.clientId, identity);
+    if (refused) return connection.close(refused);
     connection.save({ clientId: hello.clientId, ...(identity ? { identity } : {}) });
 
     const seq = storage.seq();
@@ -110,31 +119,50 @@ export function createServer(options: ServerOptions) {
       const clientId = state?.clientId;
       if (clientId === undefined) return connection.close(CLOSE.invalidFrame);
       if (expired(state?.identity)) return connection.close(CLOSE.sessionExpired);
+      // A closing socket can still deliver frames.
+      if (isRevoked(storage, now(), clientId, state?.identity)) {
+        return connection.close(CLOSE.revoked);
+      }
       if (frame.type === "ping") return send(connection, { type: "pong" });
       if (frame.type === "auth") {
         const identity = redeem(frame.ticket);
         if (!identity) return connection.close(CLOSE.unauthorized);
+        const refused = bindDevice(storage, now(), clientId, identity);
+        if (refused) return connection.close(refused);
         return connection.save({ clientId, identity });
       }
       if (frame.type !== "command") return;
 
       const user = state?.identity?.user ?? null;
       const { ack, changes, revoked } = applyCommand(options, frame, { clientId, user });
+      // Cut off before the fan out, so a revoked device does not get this patch.
+      const peers = [...options.connections()];
+      const cut = new Set<Connection>();
+      if (revoked) {
+        for (const peer of peers) {
+          const peerState = peer.load();
+          const id = peerState?.clientId;
+          const login = peerState?.identity?.session;
+          if (
+            (id !== undefined && revoked.clients.has(id)) ||
+            (login !== undefined && revoked.sessions.has(login))
+          ) {
+            cut.add(peer);
+          }
+        }
+      }
       if (changes && ack.status === "applied") {
         const patch = encode({ type: "patch", seq: ack.seq, changes });
         // Before the ack, so the sender sees the effect before the action is settled.
-        for (const peer of options.connections()) {
+        for (const peer of peers) {
           const peerState = peer.load();
+          // The sender still hears how its own command ended.
+          if (cut.has(peer) && peerState?.clientId !== clientId) continue;
           if (peerState?.clientId !== undefined && !expired(peerState.identity)) peer.send(patch);
         }
       }
       send(connection, ack);
-      if (revoked?.size) {
-        for (const peer of options.connections()) {
-          const id = peer.load()?.clientId;
-          if (id !== undefined && revoked.has(id)) peer.close(CLOSE.revoked);
-        }
-      }
+      for (const peer of cut) peer.close(CLOSE.revoked);
     },
 
     /**

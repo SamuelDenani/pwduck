@@ -33,14 +33,18 @@ export const appOptions: AppOptions = {
   onError: () => {},
 };
 
-/** Test only: the user comes from the query or a header, and `ttl` sets the session length. */
+/**
+ * Test only: the user comes from the query or a header, `session` names the login (one per user
+ * when left out) and `ttl` sets its length.
+ */
 export const auth: Auth = {
   authenticate(request) {
     const url = new URL(request.url);
     const user = url.searchParams.get("user") ?? request.headers.get("authorization");
     const ttl = url.searchParams.get("ttl");
     if (!user) return undefined;
-    return { user, ...(ttl ? { expiresAt: Date.now() + Number(ttl) } : {}) };
+    const session = url.searchParams.get("session") ?? user;
+    return { user, session, ...(ttl ? { expiresAt: Date.now() + Number(ttl) } : {}) };
   },
   origins: ["https://app.example"],
 };
