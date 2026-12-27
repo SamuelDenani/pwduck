@@ -32,6 +32,7 @@ test("serves files of the app and nothing outside it", async () => {
 test("the server serves the app next to the sync path", async () => {
   const server = createHomelabServer({
     auth: "none",
+    scopes: ["gate"],
     mutators: {},
     dataDir: join(dir, "data"),
     staticDir: join(dir, "app"),

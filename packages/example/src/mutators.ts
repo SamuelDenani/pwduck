@@ -2,6 +2,8 @@ import { type Mutator, Rejection } from "@pwduck/server";
 
 export type Parcel = { unit: string; delivered: boolean };
 
+export const scopes = ["gate"];
+
 export const mutators: Record<string, Mutator> = {
   add(context, args) {
     const { id, unit } = args as { id?: unknown; unit?: unknown };

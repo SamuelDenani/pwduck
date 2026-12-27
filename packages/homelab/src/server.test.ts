@@ -29,7 +29,13 @@ afterEach(async () => {
 });
 
 async function start(port = 0, options: Partial<HomelabOptions> = {}) {
-  const server = createHomelabServer({ auth: "none", mutators, dataDir, ...options });
+  const server = createHomelabServer({
+    auth: "none",
+    scopes: ["gate", "garage"],
+    mutators,
+    dataDir,
+    ...options,
+  });
   const actual = await server.listen(port);
   let open = true;
   const close = async () => {

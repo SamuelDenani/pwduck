@@ -23,6 +23,9 @@ export const mutators: Record<string, Mutator> = {
   },
 };
 
+/** `scope-n` are the ones the suite uses. Anything else is unknown to the server. */
+export const scopes = Array.from({ length: 40 }, (_, i) => `scope-${i + 1}`);
+
 export const appOptions: AppOptions = {
   mutators,
   appVersion: "v2",
