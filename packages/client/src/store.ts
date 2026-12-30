@@ -1,4 +1,5 @@
 import type { Entry, Json, ServerFrame } from "@pwduck/protocol";
+import { openDatabase } from "./schema.ts";
 import { uuidv7 } from "./uuid.ts";
 
 export type ActionStatus = "pending" | "sent" | "applied" | "rejected";
@@ -30,19 +31,7 @@ const request = <T>(req: IDBRequest<T>) =>
   });
 
 export async function openStore(name: string, factory: IDBFactory = indexedDB) {
-  const opening = factory.open(name, 1);
-  opening.onupgradeneeded = () => {
-    const db = opening.result;
-    db.createObjectStore("outbox", { keyPath: "order", autoIncrement: true }).createIndex(
-      "id",
-      "id",
-      { unique: true },
-    );
-    db.createObjectStore("entries", { keyPath: "key" });
-    db.createObjectStore("meta");
-  };
-  const db = await request(opening);
-  db.onversionchange = () => db.close();
+  const db = await openDatabase(name, factory);
   // Best effort: asks the browser not to evict the queue.
   globalThis.navigator?.storage?.persist?.().catch(() => {});
 
@@ -53,6 +42,13 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
   // Tabs share the database, so each one hears about the others' writes.
   const channel = new BroadcastChannel(`pwduck-store:${name}`);
   channel.onmessage = notify;
+  const outdated = new Set<() => void>();
+  // Newer code in another tab is upgrading the database. Holding on would block it.
+  db.onversionchange = () => {
+    channel.close();
+    db.close();
+    for (const listener of outdated) listener();
+  };
 
   async function run<T>(mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T>) {
     const tx = db.transaction(STORES, mode);
@@ -183,6 +179,17 @@ export async function openStore(name: string, factory: IDBFactory = indexedDB) {
         const range = prefix ? IDBKeyRange.bound(prefix, `${prefix}\uffff`) : undefined;
         return (await request(tx.objectStore("entries").getAll(range))) as Entry[];
       }),
+
+    /**
+     * Called when a newer version of the app takes the database over. This store is closed by then:
+     * reload to run the new version.
+     */
+    onOutdated(listener: () => void) {
+      outdated.add(listener);
+      return () => {
+        outdated.delete(listener);
+      };
+    },
 
     /** Called after every committed change, made here or in another tab. */
     subscribe(listener: () => void) {

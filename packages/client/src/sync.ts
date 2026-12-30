@@ -187,6 +187,7 @@ export function startSync(options: SyncOptions) {
     if (stopped) return;
     stopped = true;
     unsubscribe();
+    unwatch();
     globalThis.removeEventListener?.("online", wake);
     globalThis.document?.removeEventListener("visibilitychange", wake);
     clearTimeout(retry);
@@ -203,6 +204,7 @@ export function startSync(options: SyncOptions) {
   }
 
   const unsubscribe = store.subscribe(requestFlush);
+  const unwatch = store.onOutdated(() => stop());
   globalThis.addEventListener?.("online", wake);
   globalThis.document?.addEventListener("visibilitychange", wake);
   connect();
