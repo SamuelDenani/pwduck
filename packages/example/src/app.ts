@@ -37,6 +37,8 @@ const unitOf = (action: Action) => (action.args as { unit?: string }).unit ?? ""
 
 async function main() {
   const store = await openStore("gate");
+  // Another tab is on a newer version, which owns the database now.
+  store.onOutdated(() => location.reload());
   let status: SyncStatus = "connecting";
 
   async function render() {

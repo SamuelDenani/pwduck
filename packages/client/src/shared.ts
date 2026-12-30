@@ -50,13 +50,15 @@ export function startSharedSync(options: SyncOptions) {
     });
   channel.postMessage({ type: "ask" });
 
-  return {
-    wake: () => sync?.wake(),
-    stop() {
-      abort.abort();
-      sync?.stop();
-      release();
-      channel.close();
-    },
-  };
+  function stop() {
+    unwatch();
+    abort.abort();
+    sync?.stop();
+    release();
+    channel.close();
+  }
+  // Frees the lock, so a tab already on the new version can take the connection.
+  const unwatch = options.store.onOutdated(stop);
+
+  return { wake: () => sync?.wake(), stop };
 }
