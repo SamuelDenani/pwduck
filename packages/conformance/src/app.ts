@@ -30,6 +30,8 @@ export const appOptions: AppOptions = {
   mutators,
   appVersion: "v2",
   keepChanges: 3,
+  // Small, so a handful of items takes several parts.
+  snapshotPartSize: 80,
   onError: () => {},
 };
 

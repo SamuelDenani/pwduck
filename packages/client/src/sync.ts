@@ -2,6 +2,7 @@ import {
   CLOSE,
   type ClientFrame,
   decodeServerFrame,
+  type Entry,
   encode,
   PROTOCOL_VERSION,
 } from "@pwduck/protocol";
@@ -34,6 +35,8 @@ type Session = {
   inflight: Set<string>;
   ready: boolean;
   heard: boolean;
+  /** Parts of a snapshot so far. They reach the store together, or not at all. */
+  snapshot?: { seq: number; entries: Entry[] };
   heartbeat?: ReturnType<typeof setInterval>;
 };
 
@@ -100,8 +103,15 @@ export function startSync(options: SyncOptions) {
       appVersion: options.appVersion,
       cursor: await store.cursor(),
       pending: (await store.unacked()).length,
+      parts: true,
       ...(ticket === undefined ? {} : { ticket }),
     });
+  }
+
+  /** Connected, with the whole state in the store. */
+  function caughtUp() {
+    failures = 0;
+    options.onStatus?.("online");
   }
 
   async function receive(session: Session, data: string) {
@@ -109,8 +119,8 @@ export function startSync(options: SyncOptions) {
     switch (frame.type) {
       case "welcome":
         session.ready = true;
-        failures = 0;
-        options.onStatus?.("online");
+        // With a snapshot on the way, what the store holds is still the state of before.
+        if (frame.mode === "resume") caughtUp();
         requestFlush();
         break;
       case "ack":
@@ -118,9 +128,21 @@ export function startSync(options: SyncOptions) {
         await store.settle(frame);
         break;
       case "patch":
-      case "snapshot":
         await store.apply(frame);
         break;
+      case "snapshot": {
+        const loading = session.snapshot ?? { seq: frame.seq, entries: [] };
+        if (frame.seq !== loading.seq) throw new Error("snapshot parts of different states");
+        for (const entry of frame.entries) loading.entries.push(entry);
+        if (frame.more) {
+          session.snapshot = loading;
+          break;
+        }
+        delete session.snapshot;
+        await store.apply({ type: "snapshot", seq: loading.seq, entries: loading.entries });
+        caughtUp();
+        break;
+      }
       case "ping":
         send(session, { type: "pong" });
         break;

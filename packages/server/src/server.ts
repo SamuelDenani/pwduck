@@ -2,6 +2,7 @@ import {
   CLOSE,
   type ClientFrame,
   decodeClientFrame,
+  type Entry,
   encode,
   isSupportedVersion,
   type ServerFrame,
@@ -44,6 +45,11 @@ export type AppOptions = Omit<ApplyOptions, "storage"> & {
   /** How long before expiry the client is asked to renew. */
   reauthLeadMs?: number;
   ticketTtlMs?: number;
+  /**
+   * About how many characters of JSON go in one part of a snapshot, 256 Ki by default. An entry
+   * larger than this is a part on its own.
+   */
+  snapshotPartSize?: number;
 };
 
 export type ServerOptions = AppOptions & {
@@ -56,8 +62,27 @@ export type ServerOptions = AppOptions & {
 
 type Hello = Extract<ClientFrame, { type: "hello" }>;
 
+/** Consecutive runs of at most `size` characters of JSON each. At least one, even when empty. */
+function partsOf(entries: Entry[], size: number) {
+  let part: Entry[] = [];
+  const parts = [part];
+  let length = 0;
+  for (const entry of entries) {
+    const added = JSON.stringify(entry).length + 1;
+    if (part.length > 0 && length + added > size) {
+      part = [];
+      parts.push(part);
+      length = 0;
+    }
+    part.push(entry);
+    length += added;
+  }
+  return parts;
+}
+
 export function createServer(options: ServerOptions) {
   const { storage, now = Date.now, reauthLeadMs = 60_000, ticketTtlMs = 45_000 } = options;
+  const { snapshotPartSize = 256 * 1024 } = options;
   const send = (connection: Connection, frame: ServerFrame) => connection.send(encode(frame));
   const expired = (identity?: Identity) =>
     identity?.expiresAt !== undefined && identity.expiresAt <= now();
@@ -96,8 +121,13 @@ export function createServer(options: ServerOptions) {
     if (resumes) {
       for (const entry of missed) send(connection, { type: "patch", ...entry });
     } else {
-      // shortcut: one frame for the whole scope, paginate when a scope outgrows it.
-      send(connection, { type: "snapshot", seq, entries: storage.list("") });
+      const entries = storage.list("");
+      // All sent before anything else can change the scope, so every part is of the same `seq`.
+      const parts = hello.parts ? partsOf(entries, snapshotPartSize) : [entries];
+      for (const [index, part] of parts.entries()) {
+        const more = index < parts.length - 1 ? { more: true } : {};
+        send(connection, { type: "snapshot", seq, entries: part, ...more });
+      }
     }
     if (options.appVersion !== undefined && options.appVersion !== hello.appVersion) {
       send(connection, { type: "appUpdate", appVersion: options.appVersion });

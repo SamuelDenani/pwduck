@@ -29,6 +29,7 @@ const command: ClientFrame = {
 const client: ClientFrame[] = [
   hello,
   { ...hello, ticket: "t" },
+  { ...hello, parts: true },
   command,
   { ...command, args: { list: [1, "a", false] }, expectedVersion: 7 },
   { type: "auth", ticket: "t" },
@@ -50,6 +51,7 @@ const server: ServerFrame[] = [
     ],
   },
   { type: "snapshot", seq: 3, entries: [{ key: "a", value: { n: 1 } }] },
+  { type: "snapshot", seq: 3, entries: [], more: true },
   { type: "appUpdate", appVersion: "def" },
   { type: "reauth", expiresAt: 100 },
   { type: "ping" },
@@ -79,6 +81,7 @@ describe("rejects", () => {
     JSON.stringify({ ...hello, cursor: -1 }),
     JSON.stringify({ ...hello, cursor: 1.5 }),
     JSON.stringify({ ...hello, ticket: 1 }),
+    JSON.stringify({ ...hello, parts: 1 }),
     JSON.stringify({ ...command, args: undefined }),
     JSON.stringify({ ...command, expectedVersion: "7" }),
   ])("client frame %s", (text) => {
@@ -96,6 +99,7 @@ describe("rejects", () => {
     '{"type":"patch","seq":1,"changes":[{"op":"put","key":"a"}]}',
     '{"type":"patch","seq":1,"changes":[{"op":"move","key":"a"}]}',
     '{"type":"snapshot","seq":1,"entries":[{"value":1}]}',
+    '{"type":"snapshot","seq":1,"entries":[],"more":1}',
   ])("server frame %s", (text) => {
     expect(() => decodeServerFrame(text)).toThrow(ProtocolError);
   });
