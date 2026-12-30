@@ -91,6 +91,14 @@ for (const adapter of adapters) {
 
     try {
       await start();
+      // Before the app runs, the form cannot be sent.
+      const bare = await chromium.launch(
+        process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {},
+      );
+      const still = await bare.newPage({ javaScriptEnabled: false });
+      await still.goto(url);
+      await expect(still.getByRole("button", { name: "Registrar" })).toBeDisabled();
+      await bare.close();
       let { context, page } = await open("desk");
       await page.evaluate(() => navigator.serviceWorker.ready);
       await page.reload();
@@ -126,6 +134,15 @@ for (const adapter of adapters) {
 
       // Two tabs: what one does, the other shows.
       const tab = await context.newPage();
+      // A slow start: what is typed meanwhile must not be lost.
+      await tab.addInitScript(() => {
+        const workers = navigator.serviceWorker;
+        const register = workers.register.bind(workers);
+        workers.register = async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          return register(...args);
+        };
+      });
       await tab.goto(url);
       await register(tab, "103");
       await expect(unit(page, "103").getByRole("button", { name: "Entregar" })).toBeVisible();
