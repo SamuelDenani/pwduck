@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openStore, startSync, WebSocketTransport } from "@pwduck/client";
@@ -140,4 +140,28 @@ test("closes with an error when storage fails", async () => {
   link.socket.send(JSON.stringify(command));
   expect(await link.closed).toBe(1011);
   expect(onError).toHaveBeenCalled();
+});
+
+test("the app's routes come before the files, with the body of any method", async () => {
+  const staticDir = join(dataDir, "dist");
+  mkdirSync(staticDir);
+  writeFileSync(join(staticDir, "page.txt"), "a file");
+  const { port } = await start(0, {
+    staticDir,
+    async routes(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname !== "/api/echo") return;
+      return new Response(`${request.method} ${await request.text()}`);
+    },
+  });
+  const call = async (path: string, init?: RequestInit) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, init);
+    return [response.status, await response.text()];
+  };
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    expect(await call("/api/echo", { method, body: "hi" })).toEqual([200, `${method} hi`]);
+  }
+  expect(await call("/api/echo")).toEqual([200, "GET "]);
+  expect(await call("/page.txt")).toEqual([200, "a file"]);
+  expect((await call("/api/none"))[0]).toBe(404);
 });

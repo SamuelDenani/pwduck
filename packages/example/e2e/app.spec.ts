@@ -37,7 +37,10 @@ const adapters: { name: string; port: number; start: Start }[] = [
           modules: true,
           script,
           compatibilityDate: "2026-12-01",
-          durableObjects: { SCOPE: { className: "Scope", useSQLite: true } },
+          durableObjects: {
+            SCOPE: { className: "Scope", useSQLite: true },
+            NOTES: { className: "Notes", useSQLite: true },
+          },
           resourcePersistencePath: data,
           assets: { directory: dist, routerConfig: { has_user_worker: true } },
         }),
@@ -86,6 +89,13 @@ for (const adapter of adapters) {
       await page.getByLabel("Unidade").fill(value);
       await page.getByRole("button", { name: "Registrar" }).click();
     }
+    const notes = (page: Page) => page.getByRole("list", { name: "Recados" });
+    const note = (page: Page, text: string) =>
+      notes(page).getByRole("listitem").filter({ hasText: text });
+    async function jot(page: Page, text: string) {
+      await page.getByLabel("Recado", { exact: true }).fill(text);
+      await page.getByRole("button", { name: "Anotar" }).click();
+    }
     const confirmed = (page: Page) =>
       expect(page.getByText("esperando confirmação")).toHaveCount(0, { timeout: 20_000 });
 
@@ -98,6 +108,7 @@ for (const adapter of adapters) {
       const still = await bare.newPage({ javaScriptEnabled: false });
       await still.goto(url);
       await expect(still.getByRole("button", { name: "Registrar" })).toBeDisabled();
+      await expect(still.getByRole("button", { name: "Anotar" })).toBeDisabled();
       await bare.close();
       let { context, page } = await open("desk");
       await page.evaluate(() => navigator.serviceWorker.ready);
@@ -105,6 +116,8 @@ for (const adapter of adapters) {
       await expect(page.getByText("conectado")).toBeVisible();
       await register(page, "101");
       await expect(unit(page, "101").getByRole("button", { name: "Entregar" })).toBeVisible();
+      await jot(page, "portão emperrado");
+      await expect(note(page, "portão emperrado")).toHaveText("portão emperrado");
 
       // Offline: the server is gone, for HTTP and for the socket.
       await stop();
@@ -112,11 +125,17 @@ for (const adapter of adapters) {
       await register(page, "102");
       await expect(page.getByText("ações esperando confirmação: 1")).toBeVisible();
       await expect(unit(page, "102")).toContainText("enviando");
+      await jot(page, "lâmpada queimada");
+      await expect(note(page, "lâmpada queimada")).toContainText("enviando");
 
       await context.close();
       ({ context, page } = await open("desk"));
       await expect(unit(page, "101")).toHaveCount(1);
       await expect(unit(page, "102")).toContainText("enviando");
+      // The saved read is still there, and so is the waiting write.
+      await expect(note(page, "portão emperrado")).toHaveCount(1);
+      await expect(note(page, "lâmpada queimada")).toContainText("enviando");
+      await expect(page.getByText("mostrando os recados salvos")).toBeVisible();
 
       await start();
       await confirmed(page);
@@ -125,6 +144,14 @@ for (const adapter of adapters) {
       await expect(unit(other, "102")).toHaveCount(1);
       await expect(unit(other, "101")).toHaveCount(1);
       await expect(parcels(other).getByRole("listitem")).toHaveCount(2);
+      // Applied once.
+      await expect(note(page, "lâmpada queimada")).toHaveText("lâmpada queimada", {
+        timeout: 20_000,
+      });
+      await expect(notes(other).getByRole("listitem")).toHaveText([
+        "lâmpada queimada",
+        "portão emperrado",
+      ]);
 
       // A rejection shows its reason until dismissed.
       await register(page, "abc");

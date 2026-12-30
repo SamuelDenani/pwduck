@@ -18,6 +18,38 @@ One core and two adapters, Cloudflare and Node (for a homelab), in the spirit of
 | `@pwduck/conformance` | The suite both adapters pass                                         |
 | `@pwduck/example`     | Small app with no UI framework                                       |
 
+## Any other HTTP API
+
+`@pwduck/http` does the same for an API that is not PWDuck: what was read stays on screen while the
+back end is unreachable, and what was written waits on disk. It needs none of the other packages.
+
+```ts
+import { createHttp } from "@pwduck/http";
+
+const http = await createHttp({ name: "gate", user: null });
+
+const notes = http.query({
+  key: ["notes"],
+  request: () => new Request("/api/notes"),
+  parse: async (response) => Notes.parse(await response.json()),
+  maxAgeMs: 24 * 60 * 60 * 1000,
+});
+notes.subscribe(({ data, source }) => {}); // source: "network" or "saved"
+
+const add = http.mutation({
+  name: "note",
+  request: (text: string) =>
+    new Request("/api/notes", { method: "POST", body: JSON.stringify({ text }) }),
+  idempotent: true,
+  invalidates: [["notes"]],
+});
+await add.enqueue("gate is stuck"); // resolves once on disk
+```
+
+The server applies each write once with `idempotent` from `@pwduck/http/server`. The
+[package README](packages/http/README.md) has the rest, and the example does this in
+`src/board.ts` and `src/notes.ts`.
+
 ## Development
 
 Node 24 and pnpm.

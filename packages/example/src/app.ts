@@ -9,29 +9,12 @@ import {
   withFallback,
 } from "@pwduck/client";
 import { registerApp } from "@pwduck/sw";
+import { startBoard } from "./board.ts";
+import { element, item } from "./dom.ts";
 import type { Parcel } from "./mutators.ts";
 
-const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const address = `//${location.host}/sync/gate`;
 const secure = location.protocol === "https:";
-
-function item(text: string, button?: { label: string; run: () => void }, note?: string) {
-  const li = document.createElement("li");
-  li.textContent = text;
-  if (note) {
-    const small = document.createElement("small");
-    small.textContent = ` (${note})`;
-    li.append(small);
-  }
-  if (button) {
-    const node = document.createElement("button");
-    node.type = "button";
-    node.textContent = button.label;
-    node.addEventListener("click", button.run);
-    li.append(" ", node);
-  }
-  return li;
-}
 
 const unitOf = (action: Action) => (action.args as { unit?: string }).unit ?? "";
 
@@ -86,6 +69,7 @@ async function main() {
   element("add").querySelector("button")?.removeAttribute("disabled");
   store.subscribe(render);
   await render();
+  const board = await startBoard();
 
   const app = await registerApp({
     onUpdateReady(reload) {
@@ -108,6 +92,8 @@ async function main() {
     onStatus(next) {
       status = next;
       render();
+      // The server is back: what others wrote meanwhile is not pushed over plain HTTP.
+      if (next === "online") board.refresh();
     },
     onAppUpdate: () => app.check(),
   });

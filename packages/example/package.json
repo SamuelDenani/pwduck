@@ -10,6 +10,7 @@
   "dependencies": {
     "@pwduck/client": "workspace:*",
     "@pwduck/cloudflare": "workspace:*",
+    "@pwduck/http": "workspace:*",
     "@pwduck/node": "workspace:*",
     "@pwduck/server": "workspace:*",
     "@pwduck/sw": "workspace:*"
