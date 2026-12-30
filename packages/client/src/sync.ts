@@ -191,10 +191,13 @@ export function startSync(options: SyncOptions) {
     globalThis.document?.removeEventListener("visibilitychange", wake);
     clearTimeout(retry);
     retry = undefined;
-    if (current) {
-      clearInterval(current.heartbeat);
-      current.transport.close();
-      current = undefined;
+    const session = current;
+    // Forgotten first: a transport may report the close from inside `close`, and that must not
+    // count as a drop to reconnect from.
+    current = undefined;
+    if (session) {
+      clearInterval(session.heartbeat);
+      session.transport.close();
     }
     options.onStatus?.("stopped", code);
   }
