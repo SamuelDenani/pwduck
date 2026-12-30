@@ -36,6 +36,10 @@ export type Context = {
   closed(): boolean;
   /** An origin answered well. */
   reached(origin: string): void;
+  /** A read went to disk. */
+  saved(): void;
+  /** False once another user logged in, in this tab or another. */
+  isCurrentUser(): Promise<boolean>;
   onError(error: unknown): void;
 };
 
@@ -139,6 +143,13 @@ export function createQuery<T>(
       return;
     }
     const gone = () => signal.aborted || epoch !== context.epoch();
+    const otherUser = async () => {
+      if (await context.isCurrentUser()) return false;
+      const message = "another user logged in under this name";
+      if (!gone()) await fail({ kind: "unauthorized", message });
+      return true;
+    };
+    if (await otherUser()) return;
     let request: Request;
     try {
       request = await options.request();
@@ -152,7 +163,8 @@ export function createQuery<T>(
       timeoutMs: options.timeoutMs ?? context.send.timeoutMs,
     };
     const sent = await send(request, sendOptions, signal);
-    if (gone() || sent.type === "cancelled") return;
+    // The login may have changed while the answer was on its way, and then it is not for us.
+    if (gone() || sent.type === "cancelled" || (await otherUser())) return;
     if (sent.type === "failed") {
       retryAt = sent.retryAt ?? 0;
       return fail(sent.error);
@@ -169,10 +181,13 @@ export function createQuery<T>(
     if (gone()) return;
     const savedAt = Date.now();
     set({ data, savedAt, source: "network", error: undefined });
+    // A listener may have cleared everything just now.
+    if (gone()) return;
     context.reached(new URL(request.url).origin);
     const refused = /(^|,)\s*no-store\b/i.test(sent.headers.get("cache-control") ?? "");
     if (refused || sent.body.byteLength > MAX_READ_BYTES) return context.db.forget(key);
     await context.db.save({ key, data, savedAt, expiresAt: savedAt + maxAgeMs });
+    context.saved();
   }
 
   /** Asks the server again. Never rejects: failures are in the state. */

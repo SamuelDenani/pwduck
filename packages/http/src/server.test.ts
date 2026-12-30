@@ -132,6 +132,7 @@ test("a synchronous storage refuses an asynchronous handler and keeps nothing", 
     async () => {
       throw new Error("too late to roll back");
     },
+    // @ts-expect-error: it does not compile either
     sqlIdempotency(db),
     { user: "none", onError },
   );
@@ -165,4 +166,46 @@ test("works with an asynchronous storage", async () => {
   expect((await handle(write("a"))).status).toBe(200);
   expect((await handle(write("a"))).status).toBe(200);
   expect(runs).toBe(2);
+});
+
+test("an asynchronous handler cannot write once its transaction is over", async () => {
+  const { db } = setup();
+  db.all("CREATE TABLE late (n INTEGER)");
+  let failure: unknown;
+  const handle = idempotent(
+    async (_, tx: SqlDatabase) => {
+      await null;
+      try {
+        tx.all("INSERT INTO late VALUES (1)");
+      } catch (error) {
+        failure = error;
+      }
+      return {};
+    },
+    // @ts-expect-error: what a caller without types could still pass
+    sqlIdempotency(db),
+    { user: "none", onError: () => {} },
+  );
+  expect((await handle(write("a"))).status).toBe(500);
+  await vi.waitFor(() => expect(failure).toBeDefined());
+  expect(db.all("SELECT * FROM late")).toEqual([]);
+});
+
+test.each([
+  ["a body on a status without one", { status: 204, body: {} }],
+  ["a header that cannot be sent", { headers: { "x-note": "\u2713" } }],
+])("a reply with %s undoes the effect and keeps no key", async (_, bad) => {
+  const { db } = setup();
+  db.all("CREATE TABLE effects (n INTEGER)");
+  const handle = idempotent(
+    (__, tx) => {
+      tx.all("INSERT INTO effects VALUES (1)");
+      return bad;
+    },
+    sqlIdempotency(db),
+    { user: "none", onError: () => {} },
+  );
+  expect((await handle(write("a"))).status).toBe(500);
+  expect(db.all("SELECT * FROM effects")).toEqual([]);
+  expect(db.all("SELECT * FROM pwduck_idempotency")).toEqual([]);
 });

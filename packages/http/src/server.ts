@@ -12,6 +12,8 @@ export type Call = {
 };
 
 export type Handler<Tx> = (call: Call, tx: Tx) => Reply | Promise<Reply>;
+/** For a storage whose transaction cannot hold across an `await`, like `sqlIdempotency`. */
+export type SyncHandler<Tx> = (call: Call, tx: Tx) => Reply;
 
 export type KeptReply = { status: number; headers: Record<string, string>; body: string | null };
 export type Kept = { fingerprint: string; reply: KeptReply };
@@ -32,6 +34,9 @@ export interface IdempotencyStorage<Tx = unknown> {
   run(slot: Slot, effect: (tx: Tx) => KeptReply | Promise<KeptReply>): Kept | Promise<Kept>;
 }
 
+/** A storage that takes a `SyncHandler`, so an asynchronous one does not compile. */
+export type SynchronousStorage<Tx> = IdempotencyStorage<Tx> & { readonly synchronous: true };
+
 export type SqlValue = string | number;
 
 /** The little of a synchronous SQLite driver that is needed, as in `@pwduck/server`. */
@@ -44,13 +49,36 @@ export interface SqlDatabase {
  * Keeps replies beside the app's tables, in node:sqlite or a Durable Object. The handler writes
  * through the same database and has to be synchronous, so the transaction holds nothing else.
  */
-export function sqlIdempotency(db: SqlDatabase): IdempotencyStorage<SqlDatabase> {
+export function sqlIdempotency(db: SqlDatabase): SynchronousStorage<SqlDatabase> {
   db.all(
     "CREATE TABLE IF NOT EXISTS pwduck_idempotency (user TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, reply TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY (user, key))",
   );
   db.all("CREATE INDEX IF NOT EXISTS pwduck_idempotency_at ON pwduck_idempotency (expires_at)");
 
+  /** What the handler writes through, shut once it has returned. */
+  function lend() {
+    let open = true;
+    const check = () => {
+      if (!open) throw new Error("the transaction of this write is over");
+    };
+    const tx: SqlDatabase = {
+      all: (sql, ...params) => {
+        check();
+        return db.all(sql, ...params);
+      },
+      transaction: (work) => {
+        check();
+        return db.transaction(work);
+      },
+    };
+    const shut = () => {
+      open = false;
+    };
+    return { tx, shut };
+  }
+
   return {
+    synchronous: true,
     run: ({ user, key, fingerprint, now, expiresAt }, effect) =>
       db.transaction(() => {
         db.all("DELETE FROM pwduck_idempotency WHERE expires_at <= ?", now);
@@ -63,7 +91,13 @@ export function sqlIdempotency(db: SqlDatabase): IdempotencyStorage<SqlDatabase>
           const reply = JSON.parse(row.reply as string) as KeptReply;
           return { fingerprint: row.fingerprint as string, reply };
         }
-        const reply = effect(db);
+        const { tx, shut } = lend();
+        let reply: KeptReply | Promise<KeptReply>;
+        try {
+          reply = effect(tx);
+        } finally {
+          shut();
+        }
         if (reply instanceof Promise) {
           reply.catch(() => {});
           throw new Error("this storage needs a synchronous handler");
@@ -139,6 +173,8 @@ function kept({ status = 200, headers = {}, body }: Reply): KeptReply {
     headers: { ...(json === null ? {} : { "content-type": "application/json" }), ...headers },
     body: json,
   };
+  // Throws on a reply that cannot be sent, while the effect can still be undone.
+  responseOf(out);
   if (status >= 400) throw new Refused(out);
   return out;
 }
@@ -152,6 +188,16 @@ const responseOf = ({ status, headers, body }: KeptReply) =>
  *
  * CORS is the app's: allow the `Idempotency-Key` header, and expose `Retry-After` if it sends one.
  */
+export function idempotent<Tx>(
+  handler: SyncHandler<Tx>,
+  storage: SynchronousStorage<Tx>,
+  options: IdempotentOptions,
+): (request: Request) => Promise<Response>;
+export function idempotent<Tx>(
+  handler: Handler<Tx>,
+  storage: IdempotencyStorage<Tx> & { readonly synchronous?: never },
+  options: IdempotentOptions,
+): (request: Request) => Promise<Response>;
 export function idempotent<Tx>(
   handler: Handler<Tx>,
   storage: IdempotencyStorage<Tx>,

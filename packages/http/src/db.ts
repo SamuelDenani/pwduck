@@ -31,6 +31,8 @@ export type Queued = {
   retryAt: number;
   origin?: string;
   error?: HttpError;
+  /** How many times `resume` saw this write, to tell a 401 sent before it from one after. */
+  resumed?: number;
   /** What the server said when it rejected the write. */
   reason?: string;
 };
@@ -143,9 +145,10 @@ export async function openDb(name: string, factory: IDBFactory) {
     /** Lets the writes that stopped at a 401 be sent again. */
     resume: () =>
       rewrite((write) => {
-        if (write.status !== "pending" || write.error?.kind !== "unauthorized") return;
-        const { error: _, ...rest } = write;
-        return rest;
+        if (write.status !== "pending") return;
+        const { error, ...rest } = write;
+        const next = { ...rest, resumed: (write.resumed ?? 0) + 1 };
+        return error && error.kind !== "unauthorized" ? { ...next, error } : next;
       }),
 
     clearWrites: () =>
@@ -180,11 +183,17 @@ export async function openDb(name: string, factory: IDBFactory) {
         reads.delete(key);
       }),
 
-    /** Removes every expired read, including those no query asks for anymore. */
+    /**
+     * Removes every expired read, including those no query asks for anymore. Resolves to when the
+     * next one expires.
+     */
     purge: () =>
-      run("reads", "readwrite", (reads) =>
-        drop(reads.index("expiresAt"), IDBKeyRange.upperBound(Date.now()), () => true),
-      ),
+      run("reads", "readwrite", async (reads) => {
+        const index = reads.index("expiresAt");
+        await drop(index, IDBKeyRange.upperBound(Date.now()), () => true);
+        const [next] = (await request(index.getAll(null, 1))) as Saved[];
+        return next?.expiresAt;
+      }),
 
     clearReads: () =>
       run("reads", "readwrite", async (reads) => {
@@ -196,3 +205,21 @@ export async function openDb(name: string, factory: IDBFactory) {
 }
 
 export type Db = Awaited<ReturnType<typeof openDb>>;
+
+/** Who last logged in under a name, in any tab of this browser. */
+export async function openUsers(name: string, factory: IDBFactory) {
+  const opening = factory.open(`pwduck-http-user:${JSON.stringify(name)}`, 1);
+  opening.onupgradeneeded = () => opening.result.createObjectStore("current");
+  const db = await request(opening);
+  db.onversionchange = () => db.close();
+  const current = (mode: IDBTransactionMode) =>
+    db.transaction("current", mode).objectStore("current");
+
+  return {
+    set: async (user: string) => {
+      await request(current("readwrite").put(user, "user"));
+    },
+    get: () => request(current("readonly").get("user")) as Promise<string | undefined>,
+    close: () => db.close(),
+  };
+}

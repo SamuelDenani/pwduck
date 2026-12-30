@@ -422,3 +422,77 @@ test("reports a listener that throws and data that cannot be stored", async () =
   expect(onError.mock.calls.map(([error]) => error.name)).toContain("DataCloneError");
   expect(onError.mock.calls.map(([error]) => error.message)).toContain("listener");
 });
+
+/** How many reads a database holds, looking past what the client would show. */
+async function stored(database: string) {
+  const open = indexedDB.open(database);
+  const db = await new Promise<IDBDatabase>((resolve) => {
+    open.onsuccess = () => resolve(open.result);
+  });
+  const count = db.transaction("reads").objectStore("reads").count();
+  const found = await new Promise<number>((resolve) => {
+    count.onsuccess = () => resolve(count.result);
+  });
+  db.close();
+  return found;
+}
+
+test("a query asked for while clearing finds nothing", async () => {
+  const api = server(json(["a"]));
+  const http = await client({ fetch: api.fetch });
+  await http.query(lines).refetch();
+  api.answer = down;
+  const clearing = http.clear();
+  const query = http.query(lines);
+  const view = watch(query);
+  await clearing;
+  await query.refetch();
+  expect(view.seen.filter((state) => state.data !== undefined)).toEqual([]);
+});
+
+test("a listener that clears on new data leaves nothing on disk", async () => {
+  const api = server(json(["a"]));
+  const name = "cleared-by-listener";
+  const http = await client({ name, fetch: api.fetch });
+  const query = http.query(lines);
+  query.subscribe(({ data }) => {
+    if (data) http.clear();
+  });
+  await query.refetch();
+  expect(await stored(`pwduck-http:${JSON.stringify([name, null])}`)).toBe(0);
+});
+
+test("a clear from another tab also erases what this one saved meanwhile", async () => {
+  const api = server(json(["a"]));
+  const name = "cleared-elsewhere";
+  const database = `pwduck-http:${JSON.stringify([name, null])}`;
+  const http = await client({ name, fetch: api.fetch });
+  await http.query(lines).refetch();
+  expect(await stored(database)).toBe(1);
+  const channel = new BroadcastChannel(database);
+  channel.postMessage({ type: "clear" });
+  channel.close();
+  await vi.waitFor(async () => expect(await stored(database)).toBe(0));
+});
+
+test("expired data leaves the disk with no query left to ask for it", async () => {
+  const api = server(json(["a"]));
+  const name = "expired-unwatched";
+  const database = `pwduck-http:${JSON.stringify([name, null])}`;
+  const http = await client({ name, fetch: api.fetch });
+  await http.query({ ...lines, maxAgeMs: 50 }).refetch();
+  expect(await stored(database)).toBe(1);
+  await vi.waitFor(async () => expect(await stored(database)).toBe(0));
+});
+
+test("a tab of the previous user reads nothing with the login of the next", async () => {
+  const api = server(json(["a"]));
+  const name = "shared-reads";
+  const ana = await client({ name, user: "ana", fetch: api.fetch });
+  await client({ name, user: "bia", fetch: api.fetch });
+  const query = ana.query(lines);
+  const view = watch(query);
+  await query.refetch();
+  expect(view.now()).toMatchObject({ data: undefined, error: { kind: "unauthorized" } });
+  expect(api.seen).toEqual([]);
+});

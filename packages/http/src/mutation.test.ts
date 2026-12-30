@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, test, vi } from "vitest";
 import { createHttp, type HttpOptions } from "./index.ts";
-import { type Handler, idempotent, type SqlDatabase, sqlIdempotency } from "./server.ts";
+import { idempotent, type SqlDatabase, type SyncHandler, sqlIdempotency } from "./server.ts";
 
 const API = "https://api.test";
 
@@ -40,7 +40,7 @@ type Report = { line: string };
 function backend() {
   const db = sqlite();
   db.all("CREATE TABLE reports (line TEXT NOT NULL, user TEXT NOT NULL)");
-  const add: Handler<SqlDatabase> = ({ text, user }, tx) => {
+  const add: SyncHandler<SqlDatabase> = ({ text, user }, tx) => {
     const { line } = JSON.parse(text) as Report;
     tx.all("INSERT INTO reports VALUES (?, ?)", line, user);
     if (line === "boom") throw new Error("boom");
@@ -500,4 +500,83 @@ test("refuses a mutation that is not idempotent or lives too long", async () => 
   });
   await http.dismiss("nothing");
   expect(onError).toHaveBeenCalled();
+});
+
+test("a redirect never confirms a write", async () => {
+  const api = backend();
+  api.before = () => new Response(null, { status: 302, headers: { location: `${API}/lines` } });
+  const http = await client({ fetch: api.fetch });
+  await http.mutation(report).enqueue({ line: "7" });
+  await settled(http, [{ status: "pending", error: { kind: "parse" } }]);
+  expect(api.requests[0]?.redirect).toBe("manual");
+  // A browser hides what the redirect was.
+  api.before = () => Object.defineProperty(new Response(null), "type", { value: "opaqueredirect" });
+  const asked = api.requests.length;
+  await until(() => expect(api.requests.length).toBeGreaterThan(asked + 1));
+  await settled(http, [{ status: "pending", error: { kind: "parse" } }]);
+  api.before = undefined;
+  await drained(http);
+  expect(api.lines()).toEqual(["7"]);
+});
+
+test("a write nothing can send holds only its own origin", async () => {
+  const api = backend();
+  api.before = down;
+  const name = "renamed";
+  const old = await client({ name, fetch: api.fetch });
+  await old.mutation(report).enqueue({ line: "1" });
+  await settled(old, [{ attempts: 1 }]);
+  old.close();
+  api.before = undefined;
+  // The next version of the app has another name for it.
+  const http = await client({ name, fetch: api.fetch });
+  const other = {
+    ...report,
+    name: "other",
+    request: ({ line }: Report) => post(line, "https://other.test"),
+  };
+  await http.mutation(other).enqueue({ line: "2" });
+  await settled(http, [{ name: "report", error: { kind: "request" } }]);
+  expect(api.lines()).toEqual(["2"]);
+});
+
+test("resume counts for a 401 that is still on its way", async () => {
+  const api = backend();
+  let answer: ((response: Response) => void) | undefined;
+  let held = true;
+  const http = await client({
+    fetch: (request) => {
+      if (!held) return api.fetch(request);
+      held = false;
+      return new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    },
+  });
+  await http.mutation(report).enqueue({ line: "7" });
+  await until(() => expect(answer).toBeDefined());
+  await http.resume();
+  answer?.(new Response("", { status: 401 }));
+  await drained(http);
+  expect(api.lines()).toEqual(["7"]);
+});
+
+test("a tab of the previous user sends nothing with the login of the next", async () => {
+  const api = backend();
+  api.before = down;
+  const name = "shared-browser";
+  const ana = await client({ name, user: "ana", fetch: api.fetch });
+  await ana.mutation(report).enqueue({ line: "7" });
+  await settled(ana, [{ attempts: 1 }]);
+  await client({ name, user: "bia", fetch: api.fetch });
+  api.before = undefined;
+  const asked = api.requests.length;
+  await ana.mutation(report).enqueue({ line: "8" });
+  await sleep(100);
+  expect(api.requests.length).toBe(asked);
+  expect((await ana.pending()).length).toBe(2);
+  // Ana logs in again.
+  await ana.resume();
+  await drained(ana);
+  expect(api.lines()).toEqual(["7", "8"]);
 });

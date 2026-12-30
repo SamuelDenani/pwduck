@@ -69,6 +69,8 @@ export type QueueContext = {
   /** Name of the lock that lets one tab send at a time. */
   lock: string;
   send: SendOptions;
+  /** False once another user logged in, in this tab or another. */
+  isCurrentUser(): Promise<boolean>;
   retryMs: number;
   maxRetryMs: number;
   random: () => number;
@@ -160,7 +162,8 @@ export function createQueue(context: QueueContext) {
     }));
     // Dismissed while the round was on the ones before it.
     if (!queued) return "done";
-    const outgoing = new Request(request);
+    // Following a redirect turns a POST into a GET, whose success would confirm a write never made.
+    const outgoing = new Request(request, { redirect: "manual" });
     outgoing.headers.set("idempotency-key", write.id);
     const options = {
       ...context.send,
@@ -203,8 +206,13 @@ export function createQueue(context: QueueContext) {
       return "done";
     }
     if (error.kind === "unauthorized") {
-      await update(write.id, (current) => ({ ...current, error }));
-      return Number.POSITIVE_INFINITY;
+      let resumed = false;
+      await update(write.id, (current) => {
+        // `resume` while this was in flight: the answer is about the login of before.
+        resumed = current.resumed !== write.resumed;
+        return resumed ? current : { ...current, error };
+      });
+      return resumed ? Date.now() : Number.POSITIVE_INFINITY;
     }
     if (error.kind === "server") {
       const serverErrors = write.serverErrors + 1;
@@ -243,7 +251,18 @@ export function createQueue(context: QueueContext) {
     const { pending, ...expiry } = await expire();
     let { next } = expiry;
 
+    /**
+     * A write that cannot be sent holds its origin. With no origin yet, there is no telling what
+     * may overtake it, so it holds everything: false.
+     */
+    const hold = ({ origin }: Queued) => {
+      if (origin !== undefined) blocked.add(origin);
+      return origin !== undefined;
+    };
+
     for (const write of pending) {
+      // Its request would carry the login of someone else.
+      if (!(await context.isCurrentUser())) break;
       if (gone()) return;
       // Time passed on the ones before it. The next round rejects it.
       if (Date.now() >= write.expiresAt) continue;
@@ -252,10 +271,8 @@ export function createQueue(context: QueueContext) {
       const due = Math.max(write.notBefore, write.retryAt);
       if (write.error?.kind === "unauthorized" || Date.now() < due) {
         if (Date.now() < due) next = Math.min(next, due);
-        // With no origin yet, there is no telling what may overtake it.
-        if (write.origin === undefined) break;
-        blocked.add(write.origin);
-        continue;
+        if (hold(write)) continue;
+        break;
       }
 
       const definition = definitions.get(write.name);
@@ -268,6 +285,7 @@ export function createQueue(context: QueueContext) {
             error: { kind: "request", message },
           }));
         }
+        if (hold(write)) continue;
         break;
       }
 
@@ -280,6 +298,7 @@ export function createQueue(context: QueueContext) {
         if (gone()) return;
         const failure = { kind: "request" as const, message: describe(error) };
         next = Math.min(next, await postpone(write, failure));
+        if (hold(write)) continue;
         break;
       }
       if (gone()) return;
