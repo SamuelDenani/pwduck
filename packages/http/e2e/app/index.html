@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Bus map</title>
+  </head>
+  <body>
+    <h2>Lines</h2>
+    <p id="lines-status"></p>
+    <ul aria-label="Lines" id="lines"></ul>
+    <h2>Positions</h2>
+    <p id="positions"></p>
+    <h2>Reports</h2>
+    <form id="report">
+      <label>Line <input name="line" required /></label>
+      <button type="submit">Report</button>
+    </form>
+    <ul aria-label="Waiting" id="waiting"></ul>
+    <ul aria-label="Received" id="received"></ul>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
