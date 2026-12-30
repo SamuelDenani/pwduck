@@ -269,8 +269,10 @@ export function createQueue(context: QueueContext) {
       if (write.origin !== undefined && blocked.has(write.origin)) continue;
 
       const due = Math.max(write.notBefore, write.retryAt);
-      if (write.error?.kind === "unauthorized" || Date.now() < due) {
-        if (Date.now() < due) next = Math.min(next, due);
+      // Read once: a wait that ends between two readings would be left with no timer.
+      const waiting = Date.now() < due;
+      if (write.error?.kind === "unauthorized" || waiting) {
+        if (waiting) next = Math.min(next, due);
         if (hold(write)) continue;
         break;
       }
