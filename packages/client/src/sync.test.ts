@@ -201,3 +201,19 @@ test.each([CLOSE.revoked, CLOSE.unsupportedVersion])(
     expect(onStatus.mock.calls.at(-1)).toEqual(["stopped", code]);
   },
 );
+
+test("stop ends for good, even when closing reports at once", async () => {
+  // The SSE transport calls its close listener from inside `close`.
+  const { sync } = await start({
+    transport: () => {
+      const link = new FakeTransport(false);
+      link.close = () => link.drop(1000);
+      links.push(link);
+      return link;
+    },
+  });
+  await greeted();
+  sync.stop();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(links).toHaveLength(1);
+});
