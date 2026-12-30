@@ -22,7 +22,8 @@
       <form id="add">
         <label for="unit">Unidade</label>
         <input id="unit" name="unit" autocomplete="off" />
-        <button type="submit">Registrar</button>
+        <!-- Disabled until the app listens: the browser would send the form itself and reload. -->
+        <button type="submit" disabled>Registrar</button>
       </form>
       <ul id="parcels" aria-label="Encomendas"></ul>
       <ul id="rejected" aria-label="Recusadas"></ul>

@@ -36,14 +36,6 @@ function item(text: string, button?: { label: string; run: () => void }, note?: 
 const unitOf = (action: Action) => (action.args as { unit?: string }).unit ?? "";
 
 async function main() {
-  const app = await registerApp({
-    onUpdateReady(reload) {
-      const button = element<HTMLButtonElement>("update");
-      button.hidden = false;
-      button.addEventListener("click", reload, { once: true });
-    },
-  });
-  const { version } = (await (await fetch("/version.json")).json()) as { version: string };
   const store = await openStore("gate");
   let status: SyncStatus = "connecting";
 
@@ -89,8 +81,18 @@ async function main() {
     store.enqueue("add", { id: uuidv7(), unit });
     input.value = "";
   });
+  element("add").querySelector("button")?.removeAttribute("disabled");
   store.subscribe(render);
   await render();
+
+  const app = await registerApp({
+    onUpdateReady(reload) {
+      const button = element<HTMLButtonElement>("update");
+      button.hidden = false;
+      button.addEventListener("click", reload, { once: true });
+    },
+  });
+  const { version } = (await (await fetch("/version.json")).json()) as { version: string };
 
   startSharedSync({
     store,
