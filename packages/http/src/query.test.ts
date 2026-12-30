@@ -85,9 +85,11 @@ async function revisit(answer: Answer, options: Partial<HttpOptions> = {}) {
 test("shows the answer of the network, then the saved copy on the next visit", async () => {
   const api = server(json(["a"]));
   const http = await client({ fetch: api.fetch });
-  const view = watch(http.query(lines));
-  await until(() => expect(view.now().source).toBe("network"));
-  expect(view.now()).toMatchObject({ data: ["a"], error: undefined });
+  const first = http.query(lines);
+  const view = watch(first);
+  // Joins the fetch that subscribing started, and waits until it is on disk too.
+  await first.refetch();
+  expect(view.now()).toMatchObject({ data: ["a"], source: "network", error: undefined });
   expect(api.seen[0]?.credentials).toBe("omit");
 
   api.answer = json(["b"]);
@@ -174,9 +176,11 @@ test("an answer over 1 MB is shown and not saved", async () => {
 test("expired data leaves the screen and the disk", async () => {
   const api = server(json(["a"]));
   const http = await client({ fetch: api.fetch });
-  const query = http.query({ ...lines, maxAgeMs: 60 });
+  // Long enough that a busy machine gets through the next lines before it expires.
+  const query = http.query({ ...lines, maxAgeMs: 500 });
   const view = watch(query);
-  await until(() => expect(view.now().data).toEqual(["a"]));
+  await query.refetch();
+  expect(view.now().data).toEqual(["a"]);
 
   api.answer = down;
   await query.refetch();
@@ -238,9 +242,10 @@ test("clear empties this tab and the others, and an answer in flight is thrown a
   const other = await client({ name, fetch: api.fetch });
   const query = http.query(lines);
   const view = watch(query);
-  const second = watch(other.query(lines));
-  await until(() => expect(view.now().data).toEqual(["a"]));
-  await until(() => expect(second.now().data).toEqual(["a"]));
+  const theirs = other.query(lines);
+  const second = watch(theirs);
+  await Promise.all([query.refetch(), theirs.refetch()]);
+  expect([view.now().data, second.now().data]).toEqual([["a"], ["a"]]);
 
   let release = () => {};
   api.answer = () =>
@@ -323,7 +328,8 @@ test("a cancelled request changes nothing", async () => {
     request: () => new Request(URL_OF, { signal: abort.signal }),
   });
   const view = watch(query);
-  await until(() => expect(view.now().data).toEqual(["a"]));
+  await query.refetch();
+  expect(view.now().data).toEqual(["a"]);
   api.answer = hang;
   const pending = query.refetch();
   await until(() => expect(api.seen).toHaveLength(2));
@@ -355,13 +361,20 @@ test("asks again when the network returns or the app comes back to the front", a
   vi.stubGlobal("removeEventListener", window.removeEventListener.bind(window));
   vi.stubGlobal("document", document);
   const api = server(json(["a"]));
-  const http = await client({ fetch: api.fetch });
-  const view = watch(http.query(lines));
-  await until(() => expect(view.now().source).toBe("network"));
+  const name = "woken";
+  const http = await client({ name, fetch: api.fetch });
+  const query = http.query(lines);
+  const view = watch(query);
+  await query.refetch();
 
+  api.answer = json(["b"]);
   window.dispatchEvent(new Event("online"));
   await until(() => expect(api.seen).toHaveLength(2));
-  await sleep(20);
+  // Over only once saved: until then the next event would join this fetch. `refetch` would tell,
+  // but would ask again if it were already over.
+  await vi.waitFor(async () =>
+    expect(await savedData(`pwduck-http:${JSON.stringify([name, null])}`)).toEqual(["b"]),
+  );
   document.dispatchEvent(new Event("visibilitychange"));
   await sleep(20);
   expect(api.seen).toHaveLength(2);
@@ -423,6 +436,20 @@ test("reports a listener that throws and data that cannot be stored", async () =
   expect(onError.mock.calls.map(([error]) => error.message)).toContain("listener");
 });
 
+/** What the first read on disk holds. */
+async function savedData(database: string) {
+  const open = indexedDB.open(database);
+  const db = await new Promise<IDBDatabase>((resolve) => {
+    open.onsuccess = () => resolve(open.result);
+  });
+  const all = db.transaction("reads").objectStore("reads").getAll();
+  const found = await new Promise<{ data: unknown }[]>((resolve) => {
+    all.onsuccess = () => resolve(all.result);
+  });
+  db.close();
+  return found[0]?.data;
+}
+
 /** How many reads a database holds, looking past what the client would show. */
 async function stored(database: string) {
   const open = indexedDB.open(database);
@@ -480,7 +507,7 @@ test("expired data leaves the disk with no query left to ask for it", async () =
   const name = "expired-unwatched";
   const database = `pwduck-http:${JSON.stringify([name, null])}`;
   const http = await client({ name, fetch: api.fetch });
-  await http.query({ ...lines, maxAgeMs: 50 }).refetch();
+  await http.query({ ...lines, maxAgeMs: 500 }).refetch();
   expect(await stored(database)).toBe(1);
   await vi.waitFor(async () => expect(await stored(database)).toBe(0));
 });

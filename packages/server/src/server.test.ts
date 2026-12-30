@@ -74,7 +74,7 @@ function setup(options: Partial<ServerOptions> = {}) {
   const say = (connection: Connection, frame: ClientFrame) =>
     server.receive(connection, encode(frame));
 
-  function join(cursor = 0, appVersion = "v1", protocolVersion = 1) {
+  function join(cursor = 0, appVersion = "v1", protocolVersion = 1, parts?: boolean) {
     const connection = connect();
     open.push(connection);
     say(connection, {
@@ -84,6 +84,7 @@ function setup(options: Partial<ServerOptions> = {}) {
       appVersion,
       cursor,
       pending: 0,
+      ...(parts === undefined ? {} : { parts }),
     });
     return connection;
   }
@@ -186,6 +187,32 @@ test("catches up from the cursor, or sends a snapshot when it cannot", () => {
       { type: "appUpdate", appVersion: "v2" },
     ]);
   }
+});
+
+test("splits a snapshot by size, only for a client that takes parts", () => {
+  const { say, join, command } = setup({ snapshotPartSize: 80 });
+  const a = join();
+  const big = "x".repeat(100);
+  for (const item of ["a", "b", big, "z"]) say(a, command("add", item));
+
+  const snapshots = (parts?: boolean) =>
+    join(0, "v1", 1, parts).inbox.flatMap((frame) =>
+      frame.type === "snapshot"
+        ? [{ keys: frame.entries.map((entry) => entry.key.slice(5, 6)), more: frame.more }]
+        : [],
+    );
+  // Two small ones fit together, and one larger than the limit goes alone.
+  expect(snapshots(true)).toEqual([
+    { keys: ["a", "b"], more: true },
+    { keys: ["x"], more: true },
+    { keys: ["z"], more: undefined },
+  ]);
+  expect(snapshots()).toEqual([{ keys: ["a", "b", "x", "z"], more: undefined }]);
+  expect(setup().join(0, "v1", 1, true).inbox[1]).toEqual({
+    type: "snapshot",
+    seq: 0,
+    entries: [],
+  });
 });
 
 test("forgets old command ids", () => {
