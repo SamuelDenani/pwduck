@@ -41,8 +41,22 @@ antes de expor na internet ele precisa de um.
 por usuário ou por casa teria que listar todos.
 **Como:** dizer qual é o primeiro app e como ele separa os dados (decisão D11 da issue #1).
 
-## 5. Decidir sobre publicação no npm
+## 5. Publicar no npm
 
-**Por quê:** publicar é público e difícil de desfazer. Os pacotes hoje exportam TypeScript direto,
-então também faltaria um passo de build.
-**Como:** dizer se e quando publicar, e com qual escopo.
+**Por quê:** publicar é público e difícil de desfazer, e a organização é uma conta sua. O build e
+o teste de instalação já existem (`pnpm build && pnpm check:packages`). Ninguém conferiu se o nome
+`pwduck` está livre no npm.
+**Como:**
+
+1. Criar a organização `pwduck` em npmjs.com (plano gratuito, pacotes públicos). Se o nome estiver
+   ocupado, dizer qual escopo usar.
+2. Pedir a publicação. O agente tira o `"private": true` dos sete pacotes públicos, roda
+   `pnpm changeset version` e abre o PR.
+3. Rodar `npm login` e `pnpm changeset publish`, ou autorizar um jeito de publicar pelo CI.
+
+## 6. Testar o `@pwduck/http` atrás de um túnel de verdade
+
+**Por quê:** os testes simulam o que um Cloudflare Tunnel responde fora do ar (530, 502, com e sem
+CORS). Nada foi visto num túnel real, nem em celular.
+**Como:** no primeiro app que usar o pacote, desligar o back e depois o túnel, e conferir se a tela
+mostra o dado salvo e se a escrita espera.

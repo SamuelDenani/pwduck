@@ -5,6 +5,17 @@ import { digest, type Manifest } from "./worker.ts";
 
 const GENERATED = ["sw.js", "version.json"];
 
+/**
+ * The worker next to this file: `worker.js` once published, since Node does not strip types inside
+ * node_modules, and `worker.ts` in this repository.
+ */
+async function workerSource() {
+  const typed = import.meta.url.endsWith(".ts");
+  const file = new URL(typed ? "./worker.ts" : "./worker.js", import.meta.url);
+  const source = await readFile(file, "utf8");
+  return typed ? stripTypeScriptTypes(source) : source;
+}
+
 const hashOf = (text: string | Buffer) => digest(new Uint8Array(Buffer.from(text)).buffer);
 
 /**
@@ -23,8 +34,7 @@ export async function buildServiceWorker(dir: string): Promise<Manifest> {
     files[url] = await hashOf(await readFile(file));
   }
 
-  const source = await readFile(new URL("./worker.ts", import.meta.url), "utf8");
-  const worker = stripTypeScriptTypes(source).replace(/^export /gm, "");
+  const worker = (await workerSource()).replace(/^export /gm, "");
   const sorted = Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : 1)));
   // The worker is part of the version, so two versions never share a cache.
   const version = (await hashOf(JSON.stringify(sorted) + worker)).slice(0, 16);

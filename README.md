@@ -27,7 +27,24 @@ pnpm install
 pnpm typecheck && pnpm lint && pnpm test
 pnpm exec playwright install chromium
 pnpm e2e
+pnpm build && pnpm check:packages
 ```
+
+## Packaging
+
+Nothing is published yet, and every package is `private`.
+
+In this repository the packages export their TypeScript sources. `pnpm build` writes `.js` and
+`.d.ts` to each `dist`, and `pnpm pack` points `exports` there (`publishConfig`). Node does not
+strip types inside `node_modules`, so `pnpm check:packages` installs the `.tgz` files in an empty
+project, then imports, runs and typechecks them.
+
+[Changesets](https://github.com/changesets/changesets) keeps one version number for all packages:
+add a note with `pnpm changeset` in a change that users will notice.
+
+`protocol`, `client`, `server`, `sw`, `node`, `cloudflare` and `http` are meant to be public;
+`conformance` and `example` are internal. A subpath is the same piece seen from another side:
+`@pwduck/sw/build`, `@pwduck/http/server`, `@pwduck/server/testing`.
 
 ## Server configuration
 

@@ -7,5 +7,30 @@
   "exports": {
     ".": "./src/register.ts",
     "./build": "./src/build.ts"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "types": "./dist/register.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/register.d.ts",
+        "default": "./dist/register.js"
+      },
+      "./build": {
+        "types": "./dist/build.d.ts",
+        "default": "./dist/build.js"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SamuelDenani/pwduck.git",
+    "directory": "packages/sw"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
