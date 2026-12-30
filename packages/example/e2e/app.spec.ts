@@ -6,17 +6,17 @@ import { buildServiceWorker } from "@pwduck/sw/build";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { rolldown } from "rolldown";
 import { build } from "../src/build.ts";
-import { homelab } from "../src/homelab.ts";
+import { nodeServer } from "../src/node.ts";
 
 type Server = { stop(): Promise<unknown> };
 type Start = (dist: string, data: string, version: string, port: number) => Promise<Server>;
 
 const adapters: { name: string; port: number; start: Start }[] = [
   {
-    name: "homelab",
+    name: "node",
     port: 4810,
     async start(dist, data, version, port) {
-      const server = homelab(dist, data, version);
+      const server = nodeServer(dist, data, version);
       await server.listen(port);
       return { stop: () => server.close() };
     },

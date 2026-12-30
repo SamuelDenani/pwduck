@@ -79,9 +79,9 @@ importers:
       '@pwduck/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
-      '@pwduck/homelab':
+      '@pwduck/node':
         specifier: workspace:*
-        version: link:../homelab
+        version: link:../node
       miniflare:
         specifier: ^5.20261217.1
         version: 5.20261217.1(@types/node@24.19.5)
@@ -97,9 +97,9 @@ importers:
       '@pwduck/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
-      '@pwduck/homelab':
+      '@pwduck/node':
         specifier: workspace:*
-        version: link:../homelab
+        version: link:../node
       '@pwduck/server':
         specifier: workspace:*
         version: link:../server
@@ -117,7 +117,7 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
 
-  packages/homelab:
+  packages/node:
     dependencies:
       '@pwduck/protocol':
         specifier: workspace:*

@@ -2,6 +2,7 @@
   "name": "@pwduck/example",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "start": "node src/serve.ts"
@@ -9,7 +10,7 @@
   "dependencies": {
     "@pwduck/client": "workspace:*",
     "@pwduck/cloudflare": "workspace:*",
-    "@pwduck/homelab": "workspace:*",
+    "@pwduck/node": "workspace:*",
     "@pwduck/server": "workspace:*",
     "@pwduck/sw": "workspace:*"
   },

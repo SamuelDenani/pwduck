@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { createHomelabServer } from "./index.ts";
+import { createNodeServer } from "./index.ts";
 import { serveFile } from "./static.ts";
 
 let dir: string;
@@ -30,7 +30,7 @@ test("serves files of the app and nothing outside it", async () => {
 });
 
 test("the server serves the app next to the sync path", async () => {
-  const server = createHomelabServer({
+  const server = createNodeServer({
     auth: "none",
     scopes: ["gate"],
     mutators: {},
