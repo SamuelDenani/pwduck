@@ -11,5 +11,27 @@
   "devDependencies": {
     "@pwduck/node": "workspace:*",
     "rolldown": "^1.6.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./server": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SamuelDenani/pwduck.git",
+    "directory": "packages/http"
   }
 }

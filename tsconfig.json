@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/*/e2e", "*.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "packages/*/e2e", "scripts/*.ts", "*.config.ts"]
 }

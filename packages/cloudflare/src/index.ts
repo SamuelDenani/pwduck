@@ -49,8 +49,20 @@ const connectionOf = (socket: ServerSocket): Connection => ({
   save: (state) => socket.serializeAttachment(state),
 });
 
+/** The Durable Object class of one scope, as the runtime calls it. */
+export type ScopeClass = new (
+  ctx: DurableObjectState,
+) => {
+  /** Creates the tables on first use. */
+  open(): Opened;
+  fetch(request: Request): Promise<Response>;
+  webSocketMessage(socket: ServerSocket, data: string | ArrayBuffer): void;
+  webSocketClose(socket: ServerSocket): void;
+  alarm(): void;
+};
+
 /** Builds the Durable Object class that serves one scope. Export it from the Worker. */
-export function pwduckScope(options: ScopeOptions) {
+export function pwduckScope(options: ScopeOptions): ScopeClass {
   const { auth, scopes, onError = console.error, ...app } = options;
 
   return class PwduckScope {
