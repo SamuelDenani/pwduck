@@ -580,3 +580,20 @@ test("a tab of the previous user sends nothing with the login of the next", asyn
   await drained(ana);
   expect(api.lines()).toEqual(["7", "8"]);
 });
+
+test.each(Array.from({ length: 24 }, (_, i) => i + 1))(
+  "a wait of %i ms that ends while the queue is read is not lost",
+  async (ms) => {
+    // A clock that moves on every reading, so a wait can end between any two of them.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now++);
+    cleanups.push(() => clock.mockRestore());
+    const api = backend();
+    let times = 3;
+    api.before = () => (times-- > 0 ? status(502)() : undefined);
+    const http = await client({ fetch: api.fetch, retryMs: ms, maxRetryMs: ms, random: () => 1 });
+    await http.mutation(report).enqueue({ line: "7" });
+    await drained(http);
+    expect(api.lines()).toEqual(["7"]);
+  },
+);
