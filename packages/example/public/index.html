@@ -27,6 +27,14 @@
       </form>
       <ul id="parcels" aria-label="Encomendas"></ul>
       <ul id="rejected" aria-label="Recusadas"></ul>
+      <h2>Recados</h2>
+      <form id="note-form">
+        <label for="note">Recado</label>
+        <input id="note" name="note" maxlength="200" autocomplete="off" />
+        <button type="submit" disabled>Anotar</button>
+      </form>
+      <p><small id="notes-status"></small></p>
+      <ul id="notes" aria-label="Recados"></ul>
     </main>
   </body>
 </html>

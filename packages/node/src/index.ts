@@ -27,8 +27,13 @@ export type NodeOptions = AppOptions &
   Access & {
     /** One SQLite file per scope is created here. */
     dataDir: string;
-    /** The built app, served on every path outside `/sync/`. */
+    /** The built app, served on every path outside `/sync/` that `routes` does not answer. */
     staticDir?: string;
+    /**
+     * The app's own HTTP routes, offered every request outside `/sync/`. Return undefined to let it
+     * through to `staticDir`. `auth` does not cover them.
+     */
+    routes?: (request: Request) => Response | undefined | Promise<Response | undefined>;
     /** Connections silent for longer than this are dropped. Clients ping every 25 s. */
     idleMs?: number;
     /** How often session expiry is checked. */
@@ -44,9 +49,9 @@ const toRequest = (incoming: IncomingMessage) => {
   return new Request(new URL(incoming.url ?? "/", "http://host"), {
     method,
     headers,
-    ...(method === "POST"
-      ? { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" }
-      : {}),
+    ...(method === "GET" || method === "HEAD"
+      ? {}
+      : { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" }),
   });
 };
 
@@ -54,6 +59,7 @@ export function createNodeServer(options: NodeOptions) {
   const {
     dataDir,
     staticDir,
+    routes,
     auth,
     scopes: declared,
     idleMs = 60_000,
@@ -91,12 +97,16 @@ export function createNodeServer(options: NodeOptions) {
     return scope;
   }
 
+  async function outsideSync(request: Request) {
+    const own = await routes?.(request);
+    if (own) return { response: own };
+    if (staticDir === undefined) return { response: new Response(null, { status: 404 }) };
+    return { response: await serveFile(staticDir, request) };
+  }
+
   function handle(request: Request) {
     const path = parseSyncPath(new URL(request.url).pathname);
-    if (!path) {
-      if (staticDir === undefined) return { response: new Response(null, { status: 404 }) };
-      return serveFile(staticDir, request).then((response) => ({ response }));
-    }
+    if (!path) return outsideSync(request);
     const name = path.scope;
     if (!declared.includes(name)) return { response: new Response(null, { status: 404 }) };
     return handleSync(request, auth, {
