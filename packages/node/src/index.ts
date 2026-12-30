@@ -20,6 +20,9 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
 import { serveFile } from "./static.ts";
 
+/** node:sqlite as the storage packages expect it, for the app's own tables too. */
+export { openDatabase };
+
 export type NodeOptions = AppOptions &
   Access & {
     /** One SQLite file per scope is created here. */
