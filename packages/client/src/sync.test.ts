@@ -142,7 +142,8 @@ test("drops a silent connection and keeps one that answers", async () => {
 
 test("backoff grows, is capped, resets after a welcome and can be skipped", async () => {
   refuse = true;
-  const { sync } = await start({ retryMs: 100, maxRetryMs: 400 });
+  const onStatus = vi.fn();
+  const { sync } = await start({ retryMs: 100, maxRetryMs: 400, onStatus });
   for (const [delay, attempts] of [
     [100, 2],
     [200, 3],
@@ -162,7 +163,8 @@ test("backoff grows, is capped, resets after a welcome and can be skipped", asyn
   expect(links).toHaveLength(6);
   await greeted();
   link().receive({ type: "welcome", mode: "snapshot" });
-  await idle();
+  link().receive({ type: "snapshot", seq: 0, entries: [] });
+  await until(() => expect(onStatus).toHaveBeenLastCalledWith("online"));
   link().drop(1006);
   await vi.advanceTimersByTimeAsync(100);
   expect(links).toHaveLength(7);
@@ -216,4 +218,55 @@ test("stop ends for good, even when closing reports at once", async () => {
   sync.stop();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(links).toHaveLength(1);
+});
+
+const put = (key: string) => ({ key, value: key });
+
+test("a snapshot in parts reaches the store at once, and only then is it online", async () => {
+  const onStatus = vi.fn();
+  const { store } = await start({ onStatus });
+  await store.apply({ type: "snapshot", seq: 1, entries: [put("old")] });
+  await greeted();
+  expect(link().hello()).toMatchObject({ parts: true });
+  link().receive({ type: "welcome", mode: "snapshot" });
+  link().receive({ type: "snapshot", seq: 9, entries: [put("a")], more: true });
+  for (let i = 0; i < 20; i++) await idle();
+  expect(await store.list()).toEqual([put("old")]);
+  expect(await store.cursor()).toBe(1);
+  expect(onStatus).not.toHaveBeenCalledWith("online");
+
+  link().receive({ type: "snapshot", seq: 9, entries: [put("b")] });
+  await until(() => expect(onStatus).toHaveBeenLastCalledWith("online"));
+  expect(await store.list()).toEqual([put("a"), put("b")]);
+  expect(await store.cursor()).toBe(9);
+});
+
+test("the parts of a cut load are dropped, not mixed with the next one", async () => {
+  const { store } = await start();
+  await greeted();
+  link().receive({ type: "welcome", mode: "snapshot" });
+  link().receive({ type: "snapshot", seq: 4, entries: [put("gone")], more: true });
+  for (let i = 0; i < 20; i++) await idle();
+  link().drop(1006);
+  expect(await store.list()).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(500);
+  await greeted();
+  expect(link().hello()).toMatchObject({ cursor: 0 });
+  link().receive({ type: "welcome", mode: "snapshot" });
+  link().receive({ type: "snapshot", seq: 6, entries: [put("a")] });
+  await until(async () => expect(await store.cursor()).toBe(6));
+  expect(await store.list()).toEqual([put("a")]);
+});
+
+test("parts of different states drop the connection", async () => {
+  const onError = vi.fn();
+  const { store } = await start({ onError });
+  await greeted();
+  link().receive({ type: "welcome", mode: "snapshot" });
+  link().receive({ type: "snapshot", seq: 4, entries: [put("a")], more: true });
+  link().receive({ type: "snapshot", seq: 5, entries: [put("b")] });
+  await until(() => expect(links[0]?.closed).toBe(true));
+  expect(onError).toHaveBeenCalled();
+  expect(await store.list()).toEqual([]);
 });

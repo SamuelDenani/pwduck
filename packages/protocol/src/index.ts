@@ -19,6 +19,8 @@ export type ClientFrame =
       cursor: number;
       pending: number;
       ticket?: string;
+      /** The client takes a snapshot in parts. */
+      parts?: boolean;
     }
   | {
       type: "command";
@@ -37,7 +39,11 @@ export type ServerFrame =
   | { type: "ack"; id: string; status: "applied"; seq: number }
   | { type: "ack"; id: string; status: "rejected"; reason: string }
   | { type: "patch"; seq: number; changes: Change[] }
-  | { type: "snapshot"; seq: number; entries: Entry[] }
+  /**
+   * The whole state at `seq`. `more` says other parts follow on the same connection, and nothing is
+   * complete until the one without it.
+   */
+  | { type: "snapshot"; seq: number; entries: Entry[]; more?: boolean }
   | { type: "appUpdate"; appVersion: string }
   | { type: "reauth"; expiresAt: number }
   | { type: "ping" }
@@ -53,6 +59,7 @@ type Fields = Record<string, unknown>;
 const isObject = (v: unknown): v is Fields => typeof v === "object" && v !== null;
 const str: Check = (v) => typeof v === "string" && v !== "";
 const int: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0;
+const bool: Check = (v) => typeof v === "boolean";
 // Anything JSON.parse produced is valid JSON; only a missing field is not.
 const json: Check = (v) => v !== undefined;
 const optional =
@@ -81,6 +88,7 @@ const clientFrames = {
     cursor: int,
     pending: int,
     ticket: optional(str),
+    parts: optional(bool),
   }),
   command: shape({
     id: str,
@@ -101,7 +109,7 @@ const serverFrames = {
     str(v.id) &&
     (v.status === "applied" ? int(v.seq) : v.status === "rejected" && str(v.reason)),
   patch: shape({ seq: int, changes: listOf(change) }),
-  snapshot: shape({ seq: int, entries: listOf(entry) }),
+  snapshot: shape({ seq: int, entries: listOf(entry), more: optional(bool) }),
   appUpdate: shape({ appVersion: str }),
   reauth: shape({ expiresAt: int }),
   ping: empty,

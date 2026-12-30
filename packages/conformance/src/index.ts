@@ -1,4 +1,5 @@
-import type { Transport } from "@pwduck/client";
+import "fake-indexeddb/auto";
+import { openStore, type SyncStatus, startSync, type Transport } from "@pwduck/client";
 import {
   CLOSE,
   type ClientFrame,
@@ -184,6 +185,103 @@ export function conformance(name: string, start: () => Promise<Target>) {
         expect(welcome).toEqual({ type: "welcome", mode: "snapshot" });
         expect(snapshot).toMatchObject({ type: "snapshot", seq: 5 });
         expect(snapshot?.type === "snapshot" && snapshot.entries).toHaveLength(5);
+      }
+    });
+
+    /** A scope holding `items`, and the frames of a new client that says `parts` or not. */
+    async function load(items: string[], parts?: boolean) {
+      const scope = newScope();
+      const a = await ready(scope);
+      for (const item of items) a.send(command("add", item));
+      await a.take(items.length * 2);
+      const link = await connect(scope);
+      link.send(hello(parts === undefined ? {} : { parts }));
+      await link.take(1);
+      const snapshots: Extract<ServerFrame, { type: "snapshot" }>[] = [];
+      do {
+        const [frame] = await link.take(1);
+        if (frame?.type !== "snapshot") throw new Error(`expected a snapshot, got ${frame?.type}`);
+        snapshots.push(frame);
+      } while (snapshots.at(-1)?.more);
+      return snapshots;
+    }
+
+    test("snapshot: in parts of one state, for the client that takes them", async () => {
+      const items = ["1", "2", "3", "4", "5"];
+      const parts = await load(items, true);
+      expect(parts.length).toBeGreaterThan(1);
+      expect(new Set(parts.map((part) => part.seq))).toEqual(new Set([5]));
+      expect(parts.flatMap((part) => part.entries.map((entry) => entry.key))).toEqual(
+        items.map((item) => `item/${item}`),
+      );
+      const whole = await load(items);
+      expect(whole).toHaveLength(1);
+      expect(whole[0]?.entries).toHaveLength(5);
+    });
+
+    test("snapshot: a load cut half way leaves nothing behind, and the next completes", async () => {
+      const scope = newScope();
+      const a = await ready(scope);
+      for (const item of ["1", "2", "3", "4", "5"]) a.send(command("add", item));
+      await a.take(10);
+
+      const store = await openStore(`${name}-${scope}`);
+      const statuses: SyncStatus[] = [];
+      const atTheCut: Promise<unknown>[] = [];
+      let attempts = 0;
+      /** The first connection dies after one part. */
+      function flaky(): Transport {
+        const inner = target.transport(scope, "user=tester");
+        const first = attempts++ === 0;
+        let cut = false;
+        let closed: (code: number) => void = () => {};
+        return {
+          connect: () => inner.connect(),
+          send: (data) => inner.send(data),
+          onMessage(listener) {
+            inner.onMessage((data) => {
+              if (cut) return;
+              listener(data);
+              const frame = decodeServerFrame(data);
+              if (!first || frame.type !== "snapshot" || !frame.more) return;
+              cut = true;
+              // After the client has taken the part in.
+              setTimeout(() => {
+                inner.close();
+                closed(1006);
+              }, 20);
+            });
+          },
+          onClose(listener) {
+            closed = listener;
+            inner.onClose(listener);
+          },
+          close: () => inner.close(),
+        };
+      }
+      const sync = startSync({
+        store,
+        appVersion: "v2",
+        transport: flaky,
+        retryMs: 20,
+        maxRetryMs: 20,
+        onStatus(status) {
+          statuses.push(status);
+          if (status === "offline") atTheCut.push(Promise.all([store.cursor(), store.list()]));
+        },
+      });
+      try {
+        await vi.waitFor(async () => expect(await store.cursor()).toBe(5), {
+          interval: 10,
+          timeout: 8000,
+        });
+        expect(await store.list()).toHaveLength(5);
+        expect(await Promise.all(atTheCut)).toEqual([[0, []]]);
+        // Never `online` with the load half done.
+        expect(statuses).toEqual(["connecting", "offline", "connecting", "online"]);
+      } finally {
+        sync.stop();
+        store.close();
       }
     });
 

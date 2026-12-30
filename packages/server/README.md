@@ -16,5 +16,8 @@ export const mutators: Record<string, Mutator> = {
 };
 ```
 
+A client with no usable cursor gets the whole state in parts of about 256 Ki characters of JSON
+(`snapshotPartSize`), all of the same `seq`. A client from before parts gets one frame.
+
 `@pwduck/server/testing` has `storageContract`, the tests every `Storage` implementation has to
 pass. It needs `vitest`.
