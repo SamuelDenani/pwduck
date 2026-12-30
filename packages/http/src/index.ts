@@ -1,8 +1,10 @@
 import { openDb } from "./db.ts";
-import { type Context, createQuery, type QueryOptions } from "./query.ts";
+import { type Context, createQuery, type Key, keyText, type QueryOptions } from "./query.ts";
+import { createQueue, type MutationOptions, writeOf } from "./queue.ts";
 
 export type { HttpError } from "./errors.ts";
 export type { Key, QueryOptions, QueryState } from "./query.ts";
+export type { MutationOptions, Write } from "./queue.ts";
 
 export type HttpOptions = {
   /** Names the local database. */
@@ -13,6 +15,10 @@ export type HttpOptions = {
   credentials?: RequestCredentials;
   /** 10 seconds unless said otherwise. */
   timeoutMs?: number;
+  /** First wait of the write backoff, and the longest. */
+  retryMs?: number;
+  maxRetryMs?: number;
+  random?: () => number;
   /** For tests, or to wrap every request. */
   fetch?: (request: Request) => Promise<Response>;
   indexedDB?: IDBFactory;
@@ -20,6 +26,12 @@ export type HttpOptions = {
 };
 
 type Active = ReturnType<typeof createQuery>;
+
+type Message = { type: "clear" | "writes" } | { type: "invalidate"; prefixes: Key[] };
+
+const startsWith = (key: Key, prefix: Key) =>
+  prefix.length <= key.length &&
+  prefix.every((part, i) => keyText([part]) === keyText([key[i] ?? null]));
 
 export async function createHttp(options: HttpOptions) {
   const { name, user, onError = console.error } = options;
@@ -34,27 +46,79 @@ export async function createHttp(options: HttpOptions) {
   const database = `pwduck-http:${JSON.stringify([name, user])}`;
   const db = await openDb(database, options.indexedDB ?? indexedDB);
   await db.purge();
+  // A new start gets an attempt right away, login included.
+  await db.wake();
+  await db.resume();
 
   const active = new Set<Active>();
+  const listeners = new Set<() => void>();
   let epoch = 0;
   let closed = false;
+  const channel = new BroadcastChannel(database);
+  const post = (message: Message) => {
+    if (!closed) channel.postMessage(message);
+  };
+
+  const notify = () => {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        onError(error);
+      }
+    }
+  };
+
+  const invalidate = (prefixes: Key[]) => {
+    for (const query of active) {
+      if (prefixes.some((prefix) => startsWith(query.key, prefix))) query.invalidate();
+    }
+  };
+
+  const send = {
+    fetch: options.fetch ?? ((request: Request) => fetch(request)),
+    timeoutMs: options.timeoutMs ?? 10_000,
+    credentials: "omit" as const,
+    user,
+  };
+
+  const queue = createQueue({
+    db,
+    lock: database,
+    send,
+    retryMs: options.retryMs ?? 1000,
+    maxRetryMs: options.maxRetryMs ?? 60_000,
+    random: options.random ?? Math.random,
+    epoch: () => epoch,
+    closed: () => closed,
+    changed() {
+      notify();
+      post({ type: "writes" });
+    },
+    confirmed(prefixes) {
+      invalidate(prefixes);
+      post({ type: "invalidate", prefixes });
+    },
+    onError,
+  });
+
+  const wake = async (origin?: string) => {
+    if (closed) return;
+    if (await db.wake(origin)) queue.kick();
+  };
 
   const context: Context = {
     db,
-    send: {
-      fetch: options.fetch ?? ((request) => fetch(request)),
-      timeoutMs: options.timeoutMs ?? 10_000,
-      credentials: "omit",
-      user,
-    },
+    send,
     epoch: () => epoch,
     closed: () => closed,
-    reached: () => {},
+    reached: (origin) => void wake(origin).catch(onError),
     onError,
   };
 
   const refresh = () => {
     for (const query of active) query.handle.refetch();
+    wake().then(queue.kick).catch(onError);
   };
   const visible = () => {
     if (globalThis.document.visibilityState === "visible") refresh();
@@ -62,18 +126,25 @@ export async function createHttp(options: HttpOptions) {
   globalThis.addEventListener?.("online", refresh);
   globalThis.document?.addEventListener("visibilitychange", visible);
 
-  const forgetScreen = () => {
+  const forget = () => {
     epoch++;
+    queue.stop();
     for (const query of active) query.reset();
   };
-  const channel = new BroadcastChannel(database);
-  channel.onmessage = ({ data }: MessageEvent<"clear">) => {
-    if (data === "clear") forgetScreen();
+  channel.onmessage = ({ data }: MessageEvent<Message>) => {
+    if (data.type === "clear") forget();
+    if (data.type === "invalidate") return invalidate(data.prefixes);
+    notify();
+    queue.kick();
+  };
+
+  const open = () => {
+    if (closed) throw new Error("this http client is closed");
   };
 
   return {
     query<T>(definition: QueryOptions<T>) {
-      if (closed) throw new Error("this http client is closed");
+      open();
       const credentials = credentialsFor(definition.credentials);
       const query: ReturnType<typeof createQuery<T>> = createQuery(
         context,
@@ -87,14 +158,48 @@ export async function createHttp(options: HttpOptions) {
       return query.handle;
     },
 
+    mutation<Args>(definition: MutationOptions<Args>) {
+      open();
+      return queue.register(definition, credentialsFor(definition.credentials));
+    },
+
+    /** Writes not confirmed yet and writes rejected, oldest first. */
+    pending: async () => (await db.writes()).map(writeOf),
+
+    /** Called after every change to the queue, made here or in another tab. */
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    /** Drops one write, typically a rejected one the user has seen. */
+    async dismiss(id: string) {
+      await db.remove(id);
+      notify();
+      post({ type: "writes" });
+      queue.kick();
+    },
+
+    /** Sends again after a login: a 401 pauses the writes until this is called. */
+    async resume() {
+      await db.resume();
+      notify();
+      queue.kick();
+    },
+
     /**
-     * Erases what was saved for this user, here and in the other tabs. Queries stay empty until
-     * something asks for them again.
+     * Erases everything kept for this user, here and in the other tabs, and resolves with the
+     * writes it dropped. Queries stay empty until something asks for them again.
      */
     async clear() {
-      forgetScreen();
+      forget();
+      const dropped = (await db.clearWrites()).map(writeOf);
       await db.clearReads();
-      channel.postMessage("clear");
+      post({ type: "clear" });
+      notify();
+      return dropped;
     },
 
     close() {
@@ -102,6 +207,7 @@ export async function createHttp(options: HttpOptions) {
       closed = true;
       globalThis.removeEventListener?.("online", refresh);
       globalThis.document?.removeEventListener("visibilitychange", visible);
+      queue.stop();
       for (const query of active) query.cancel();
       channel.close();
       db.close();

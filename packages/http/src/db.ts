@@ -1,3 +1,5 @@
+import type { HttpError } from "./errors.ts";
+
 /** One saved read. `key` is the query key, never the URL. */
 export type Saved = {
   key: string;
@@ -5,6 +7,32 @@ export type Saved = {
   savedAt: number;
   expiresAt: number;
   usedAt: number;
+};
+
+/** One queued write. Of what the app gave, only the name and the arguments. */
+export type Queued = {
+  /** Assigned by IndexedDB, so the queue is FIFO even across tabs. */
+  order: number;
+  /** Sent as `Idempotency-Key` on every attempt. */
+  id: string;
+  name: string;
+  args: unknown;
+  createdAt: number;
+  expiresAt: number;
+  status: "pending" | "rejected";
+  attempts: number;
+  /** Consecutive failures, for the backoff. */
+  failures: number;
+  /** 500 answers so far. */
+  serverErrors: number;
+  /** Backoff: not before this, unless something wakes the queue. */
+  notBefore: number;
+  /** `Retry-After`: not before this, whatever happens. */
+  retryAt: number;
+  origin?: string;
+  error?: HttpError;
+  /** What the server said when it rejected the write. */
+  reason?: string;
 };
 
 export const MAX_READS = 200;
@@ -22,6 +50,9 @@ export async function openDb(name: string, factory: IDBFactory) {
     const reads = opening.result.createObjectStore("reads", { keyPath: "key" });
     reads.createIndex("usedAt", "usedAt");
     reads.createIndex("expiresAt", "expiresAt");
+    opening.result
+      .createObjectStore("writes", { keyPath: "order", autoIncrement: true })
+      .createIndex("id", "id", { unique: true });
   };
   const db = await request(opening);
   db.onversionchange = () => db.close();
@@ -61,7 +92,69 @@ export async function openDb(name: string, factory: IDBFactory) {
       };
     });
 
+  const allWrites = (writes: IDBObjectStore) => request(writes.getAll()) as Promise<Queued[]>;
+
+  /** Applies `change` to every write it returns a new version of. Resolves to how many. */
+  const rewrite = (change: (write: Queued) => Queued | undefined) =>
+    run("writes", "readwrite", async (writes) => {
+      let changed = 0;
+      for (const write of await allWrites(writes)) {
+        const next = change(write);
+        if (!next) continue;
+        writes.put(next);
+        changed++;
+      }
+      return changed;
+    });
+
   return {
+    add: (write: Omit<Queued, "order">) =>
+      run("writes", "readwrite", async (writes) => {
+        await request(writes.add(write));
+      }),
+
+    /** Oldest first. */
+    writes: () => run("writes", "readonly", allWrites),
+
+    /** False when the write is gone, dismissed or cleared meanwhile. */
+    update: (id: string, change: (write: Queued) => Queued) =>
+      run("writes", "readwrite", async (writes) => {
+        const write = (await request(writes.index("id").get(id))) as Queued | undefined;
+        if (write) writes.put(change(write));
+        return write !== undefined;
+      }),
+
+    remove: (id: string) =>
+      run("writes", "readwrite", async (writes) => {
+        const order = await request(writes.index("id").getKey(id));
+        if (order !== undefined) writes.delete(order);
+      }),
+
+    /** Ends the backoff of what goes to `origin`, or of everything. */
+    wake: (origin?: string) =>
+      rewrite((write) =>
+        write.status === "pending" &&
+        write.notBefore > Date.now() &&
+        (origin === undefined || write.origin === origin)
+          ? { ...write, notBefore: 0 }
+          : undefined,
+      ),
+
+    /** Lets the writes that stopped at a 401 be sent again. */
+    resume: () =>
+      rewrite((write) => {
+        if (write.status !== "pending" || write.error?.kind !== "unauthorized") return;
+        const { error: _, ...rest } = write;
+        return rest;
+      }),
+
+    clearWrites: () =>
+      run("writes", "readwrite", async (writes) => {
+        const dropped = await allWrites(writes);
+        writes.clear();
+        return dropped;
+      }),
+
     /** The saved read, unless it is older than `maxAgeMs`, which deletes it. */
     read: (key: string, maxAgeMs: number) =>
       run("reads", "readwrite", async (reads) => {
