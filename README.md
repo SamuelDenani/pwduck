@@ -10,6 +10,7 @@ One core and two adapters, Cloudflare and Node (for a homelab), in the spirit of
 | --------------------- | -------------------------------------------------------------------- |
 | `@pwduck/protocol`    | Frames, validation, version and close codes                          |
 | `@pwduck/client`      | Outbox and local store (IndexedDB), sync loop, transports, multi tab |
+| `@pwduck/http`        | Saved reads for any HTTP API, from the page                          |
 | `@pwduck/sw`          | Service worker with hashed precache and updates                      |
 | `@pwduck/server`      | Platform independent core: dedup, mutators, change log, auth, SSE    |
 | `@pwduck/node`        | Node process with SQLite                                             |
