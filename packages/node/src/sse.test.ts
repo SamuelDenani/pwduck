@@ -10,7 +10,7 @@ import {
   withFallback,
 } from "@pwduck/client";
 import { afterEach, expect, test, vi } from "vitest";
-import { createHomelabServer } from "./index.ts";
+import { createNodeServer } from "./index.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -19,7 +19,7 @@ afterEach(async () => {
 
 async function start() {
   const dataDir = mkdtempSync(join(tmpdir(), "pwduck-sse-"));
-  const server = createHomelabServer({
+  const server = createNodeServer({
     dataDir,
     auth: "none",
     scopes: ["gate", "missing"],

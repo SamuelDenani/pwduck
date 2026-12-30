@@ -6,7 +6,7 @@ import { openStore, startSync, WebSocketTransport } from "@pwduck/client";
 import { CLOSE } from "@pwduck/protocol";
 import { type Mutator, Rejection } from "@pwduck/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createHomelabServer, type HomelabOptions } from "./index.ts";
+import { createNodeServer, type NodeOptions } from "./index.ts";
 
 const mutators: Record<string, Mutator> = {
   add(context, args) {
@@ -28,8 +28,8 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function start(port = 0, options: Partial<HomelabOptions> = {}) {
-  const server = createHomelabServer({
+async function start(port = 0, options: Partial<NodeOptions> = {}) {
+  const server = createNodeServer({
     auth: "none",
     scopes: ["gate", "garage"],
     mutators,
@@ -48,7 +48,7 @@ async function start(port = 0, options: Partial<HomelabOptions> = {}) {
 
 let databases = 0;
 async function client(port: number, scope = "gate") {
-  const store = await openStore(`homelab-${databases++}`);
+  const store = await openStore(`node-${databases++}`);
   const sync = startSync({
     store,
     appVersion: "v1",

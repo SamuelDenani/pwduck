@@ -2,10 +2,11 @@
   "name": "@pwduck/server",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./storage.contract": "./src/storage.contract.ts"
+    "./testing": "./src/testing.ts"
   },
   "dependencies": {
     "@pwduck/protocol": "workspace:*"

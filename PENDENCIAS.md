@@ -12,7 +12,8 @@ está instalado.
 **Como:**
 
 1. No iPad e no S25, com o Tailscale ligado, abrir
-   `https://samuels-macbook-air.taile42608.ts.net:4848`.
+   `https://<maquina>.<tailnet>.ts.net:4848` (o endereço sai em
+   `tailscale serve status`).
 2. Instalar: no Android, "Instalar app" no menu do Chrome; no iOS, Compartilhar e "Adicionar à Tela
    de Início" no Safari.
 3. Abrir pelo ícone, registrar uma unidade e ver se aparece no outro aparelho.
@@ -28,7 +29,7 @@ não foram verificados.
 **Como:** autorizar um deploy de teste do `packages/example` e dizer em qual conta. Se precisar de
 token, ele vai para os environments do GitHub.
 
-## 3. Testar no homelab
+## 3. Testar o `@pwduck/node` no homelab
 
 **Por quê:** o adaptador só rodou em processo local e neste Mac, atrás do `tailscale serve`.
 **Como:** autorizar o deploy e dizer o domínio. O exemplo não tem login (`auth: "none"`), então

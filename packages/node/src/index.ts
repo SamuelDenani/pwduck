@@ -20,7 +20,7 @@ import { type WebSocket, WebSocketServer } from "ws";
 import { openDatabase } from "./sqlite.ts";
 import { serveFile } from "./static.ts";
 
-export type HomelabOptions = AppOptions &
+export type NodeOptions = AppOptions &
   Access & {
     /** One SQLite file per scope is created here. */
     dataDir: string;
@@ -47,7 +47,7 @@ const toRequest = (incoming: IncomingMessage) => {
   });
 };
 
-export function createHomelabServer(options: HomelabOptions) {
+export function createNodeServer(options: NodeOptions) {
   const {
     dataDir,
     staticDir,

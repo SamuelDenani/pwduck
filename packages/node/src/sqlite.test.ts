@@ -1,5 +1,5 @@
 import { sqlStorage } from "@pwduck/server";
-import { storageContract } from "@pwduck/server/storage.contract";
+import { storageContract } from "@pwduck/server/testing";
 import { describe } from "vitest";
 import { openDatabase } from "./sqlite.ts";
 

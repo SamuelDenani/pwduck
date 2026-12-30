@@ -2,16 +2,16 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SseTransport, WebSocketTransport } from "@pwduck/client";
-import { createHomelabServer } from "@pwduck/homelab";
+import { createNodeServer } from "@pwduck/node";
 import { appOptions, auth, conformance, scopes } from "../src/index.ts";
 
 for (const [name, scheme, Transport] of [
   ["WebSocket", "ws", WebSocketTransport],
   ["SSE", "http", SseTransport],
 ] as const) {
-  conformance(`homelab over ${name}`, async () => {
+  conformance(`node over ${name}`, async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "pwduck-conformance-"));
-    const create = () => createHomelabServer({ ...appOptions, auth, scopes, dataDir, tickMs: 50 });
+    const create = () => createNodeServer({ ...appOptions, auth, scopes, dataDir, tickMs: 50 });
     let server = create();
     const port = await server.listen(0);
     return {

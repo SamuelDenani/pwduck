@@ -223,7 +223,7 @@ test("refuses bad frames, unknown versions and commands before hello", () => {
 test("imports no platform module", async () => {
   const { readdirSync, readFileSync } = await import("node:fs");
   const folder = new URL(".", import.meta.url);
-  const sources = readdirSync(folder).filter((f) => !/\.(test|contract)\.ts$/.test(f));
+  const sources = readdirSync(folder).filter((f) => !/(\.test|^testing)\.ts$/.test(f));
   for (const file of sources) {
     const imports = readFileSync(new URL(file, folder), "utf8").matchAll(/from "([^"]+)"/g);
     for (const [, from] of imports) expect(from).toMatch(/^(@pwduck\/protocol$|\.)/);

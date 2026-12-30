@@ -2,6 +2,7 @@
   "name": "@pwduck/conformance",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
@@ -11,7 +12,7 @@
   },
   "devDependencies": {
     "@pwduck/cloudflare": "workspace:*",
-    "@pwduck/homelab": "workspace:*",
+    "@pwduck/node": "workspace:*",
     "miniflare": "^5.20261217.1",
     "rolldown": "^1.6.0",
     "@cloudflare/workers-types": "^5.20261223.1"
