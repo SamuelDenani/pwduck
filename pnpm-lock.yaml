@@ -117,7 +117,14 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0
 
-  packages/http: {}
+  packages/http:
+    devDependencies:
+      '@pwduck/node':
+        specifier: workspace:*
+        version: link:../node
+      rolldown:
+        specifier: ^1.6.0
+        version: 1.6.0
 
   packages/node:
     dependencies:
