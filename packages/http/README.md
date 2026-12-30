@@ -69,7 +69,12 @@ are fetched again once the server confirms.
 
 `idempotent: true` is required: after a timeout there is no telling whether the write arrived. Every
 attempt carries the same `Idempotency-Key`. Writes go out in order, one tab at a time, and the order
-holds for each origin, so one server being down does not hold back another.
+holds for each origin, so one server being down does not hold back another. A write that cannot be
+built (its name is not registered, or `request` throws) holds its origin, or every origin if it was
+never tried, until it can be or `dismiss(id)` drops it.
+
+A write endpoint answers without redirecting. A redirect keeps the write queued, because following
+one can turn a `POST` into a `GET` that succeeds without having written anything.
 
 A write is rejected, and stays in `pending()` until `dismiss(id)`, when it gets a 4xx, five 500
 answers, or is older than `expiresMs` (29 days at most and by default).
@@ -97,6 +102,9 @@ Aborting the signal of your own `Request` is not an error and does not count.
   write and the text a server rejects it with. Do not make login requests through this package.
 - `credentials` is `omit` unless you say otherwise. With credentials, or an `Authorization` header,
   `user` is required, and each user has a database of their own.
+- One user per `name` is logged in at a time: the last `createHttp` with a user, or `resume()`, in
+  any tab. A tab still open for another user sends nothing and its queries answer `unauthorized`,
+  so their writes wait for them instead of going out with someone else's cookies.
 - `http.clear()` erases everything of the current user and resolves with the writes it dropped.
   `http.close()` releases the database, for example before switching users.
 
@@ -126,7 +134,7 @@ The effect, the key, the user and the reply commit together, and are kept for 30
 with another body gets 422. A reply of 400 or more rolls the handler's writes back and is not kept.
 
 `sqlIdempotency` works on `node:sqlite` and on a Durable Object's SQLite, and needs a synchronous
-handler. For a database with asynchronous transactions, implement `IdempotencyStorage`: one `run`
+handler (typed as `SyncHandler`): an `async` one does not compile. For a database with asynchronous transactions, implement `IdempotencyStorage`: one `run`
 method that looks the key up, runs the effect and saves the reply in one transaction, with the user
 and key unique.
 

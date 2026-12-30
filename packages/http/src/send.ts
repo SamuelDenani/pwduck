@@ -44,6 +44,11 @@ export async function send(
         signal: AbortSignal.any([request.signal, stop, timeout.signal]),
       }),
     );
+    // Only writes ask not to follow one. A browser hides the status and says `opaqueredirect`.
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      const message = "the server answered with a redirect";
+      return { type: "failed", error: { kind: "parse", message } };
+    }
     if (response.ok) {
       const body = await response.arrayBuffer();
       return { type: "response", status: response.status, headers: response.headers, body };

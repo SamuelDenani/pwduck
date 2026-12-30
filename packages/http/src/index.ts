@@ -1,4 +1,4 @@
-import { openDb } from "./db.ts";
+import { openDb, openUsers } from "./db.ts";
 import { type Context, createQuery, type Key, keyText, type QueryOptions } from "./query.ts";
 import { createQueue, type MutationOptions, writeOf } from "./queue.ts";
 
@@ -44,8 +44,12 @@ export async function createHttp(options: HttpOptions) {
   credentialsFor();
 
   const database = `pwduck-http:${JSON.stringify([name, user])}`;
-  const db = await openDb(database, options.indexedDB ?? indexedDB);
-  await db.purge();
+  const factory = options.indexedDB ?? indexedDB;
+  const db = await openDb(database, factory);
+  const users = await openUsers(name, factory);
+  // Whoever logs in last is who this browser holds the cookies of.
+  if (user !== null) await users.set(user);
+  const isCurrentUser = async () => user === null || (await users.get()) === user;
   // A new start gets an attempt right away, login included.
   await db.wake();
   await db.resume();
@@ -75,6 +79,21 @@ export async function createHttp(options: HttpOptions) {
     }
   };
 
+  let purging: ReturnType<typeof setTimeout> | undefined;
+  /** Deletes what expired, and comes back when the next read does, watched or not. */
+  const purge = async () => {
+    const next = await db.purge();
+    clearTimeout(purging);
+    if (next === undefined || closed) return;
+    purging = setTimeout(purgeLater, Math.min(2 ** 31 - 1, next - Date.now()));
+  };
+  const purgeLater = () => {
+    purge().catch((error) => {
+      if (!closed) onError(error);
+    });
+  };
+  await purge();
+
   const send = {
     fetch: options.fetch ?? ((request: Request) => fetch(request)),
     timeoutMs: options.timeoutMs ?? 10_000,
@@ -86,6 +105,7 @@ export async function createHttp(options: HttpOptions) {
     db,
     lock: database,
     send,
+    isCurrentUser,
     retryMs: options.retryMs ?? 1000,
     maxRetryMs: options.maxRetryMs ?? 60_000,
     random: options.random ?? Math.random,
@@ -113,10 +133,14 @@ export async function createHttp(options: HttpOptions) {
     epoch: () => epoch,
     closed: () => closed,
     reached: (origin) => void wake(origin).catch(onError),
+    saved: purgeLater,
+    isCurrentUser,
     onError,
   };
 
   const refresh = () => {
+    // A timer does not run while the device sleeps.
+    purgeLater();
     for (const query of active) query.handle.refetch();
     wake().then(queue.kick).catch(onError);
   };
@@ -132,7 +156,11 @@ export async function createHttp(options: HttpOptions) {
     for (const query of active) query.reset();
   };
   channel.onmessage = ({ data }: MessageEvent<Message>) => {
-    if (data.type === "clear") forget();
+    if (data.type === "clear") {
+      forget();
+      // This tab may have saved an answer after the other one erased the disk.
+      db.clearReads().catch(onError);
+    }
     if (data.type === "invalidate") return invalidate(data.prefixes);
     notify();
     queue.kick();
@@ -184,6 +212,7 @@ export async function createHttp(options: HttpOptions) {
 
     /** Sends again after a login: a 401 pauses the writes until this is called. */
     async resume() {
+      if (user !== null) await users.set(user);
       await db.resume();
       notify();
       queue.kick();
@@ -195,8 +224,9 @@ export async function createHttp(options: HttpOptions) {
      */
     async clear() {
       forget();
-      const dropped = (await db.clearWrites()).map(writeOf);
-      await db.clearReads();
+      // Both asked for now, so a read asked for meanwhile comes after and finds nothing.
+      const [writes] = await Promise.all([db.clearWrites(), db.clearReads()]);
+      const dropped = writes.map(writeOf);
       post({ type: "clear" });
       notify();
       return dropped;
@@ -208,9 +238,11 @@ export async function createHttp(options: HttpOptions) {
       globalThis.removeEventListener?.("online", refresh);
       globalThis.document?.removeEventListener("visibilitychange", visible);
       queue.stop();
+      clearTimeout(purging);
       for (const query of active) query.cancel();
       channel.close();
       db.close();
+      users.close();
     },
   };
 }

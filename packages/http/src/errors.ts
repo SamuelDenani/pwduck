@@ -5,7 +5,8 @@
  * - `unauthorized`: the login is missing or over (401).
  * - `client`: any other 4xx.
  * - `server`: 500 and the other 5xx that do not mean "unreachable".
- * - `parse`: a success status with a body that is not what was expected.
+ * - `parse`: an answer that is not the API's: a success with a body that is not what was expected,
+ *   or a redirect in place of the answer to a write.
  * - `request`: the request could not be built. A bug in the app, or in its login refresh.
  */
 export type HttpError = {
